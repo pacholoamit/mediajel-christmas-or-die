@@ -873,8 +873,10 @@ window.MJ = window.MJ || {};
     14: 'frost_head', 15: 'mortar_tube', 16: 'flood_head', 17: 'sentry_head', 20: 'pine_a', 21: 'pine_b', 22: 'rock',
     23: 'wreck', 24: 'container', 25: 'crate', 26: 'pole', 27: 'fire_barrel', 28: 'ruin', 30: 'zombie_a',
     31: 'zombie_b', 32: 'zombie_c', 33: 'runner', 34: 'brute', 35: 'krampus', 40: 'jake', 41: 'sadie', 42: 'dana',
-    43: 'jenny', 44: 'cortney', 45: 'megan', 46: 'ben', 47: 'hannah', 48: 'spare', 49: 'guard', 50: 'gift_bomb',
-    51: 'shell', 52: 'sleigh',
+    43: 'jenny', 44: 'cortney', 45: 'megan', 46: 'ben', 47: 'hannah', 48: 'hooded', 49: 'guard', 50: 'gift_bomb',
+    51: 'shell', 52: 'sleigh', 53: 'companion', 54: 'bloater', 55: 'spitter', 56: 'caroler', 57: 'riot_santa', 58: 'ram',
+    59: 'tunneler', 60: 'grave_elf', 61: 'butcher', 62: 'dead_reindeer', 63: 'colossus', 64: 'choir_queen', 65: 'jack_frost',
+    66: 'nutcracker', 67: 'saint_nick', 68: 'krampus_turned', 69: 'drone',
   };
   const FLOOD_HEAD = 16;
   const FIRE_BARREL = 27;
@@ -900,8 +902,8 @@ window.MJ = window.MJ || {};
   };
   const FLOOD = [0.98, 1.0, 0.90];
   const FIRE = [1.5, 0.62, 0.17];
-  const isHorde = id => id >= 30 && id <= 35;
-  const isPerson = id => id >= 40 && id <= 49;
+  const isHorde = id => id >= 30 && id <= 35 || id >= 54 && id <= 64;
+  const isPerson = id => id >= 40 && id <= 49 || id === 53 || id >= 65 && id <= 68;
 
   /** How much snow lies on the faces of a mesh that point up. */
   function snowOn(id) {
@@ -3342,7 +3344,7 @@ void main() {
       mesh.snow = snowOn(mesh.id);
     }
     build();
-    return { resize, setGround, setLight, addStains, clearStains, draw, pick, project, portrait, stats };
+    return { resize, setGround, setLight, addStains, clearStains, draw, pick, project, portrait, stats, loaded: pack.byId.flatMap((mesh, id) => mesh ? [id] : []) };
   };
 })();
 
@@ -5476,7 +5478,7 @@ window.MJ = window.MJ || {};
     'screen', 'day', 'time', 'side', 'tonight', 'left', 'cash', 'income', 'ammo', 'ammoStore', 'crew', 'beds', 'draw', 'supply',
     'near', 'killed', 'bombRest', 'bombFull', 'sleighRest', 'sleighFull', 'rally', 'bounty', 'hq', 'output', 'guards', 'selected',
     'inspected', 'lostPeople', 'built', 'unused', 'unused', 'unused', 'night', 'shake', 'hitX', 'hitY', 'sinceHit',
-    'level', 'xp', 'nextXp', 'option0', 'option1', 'option2', 'choiceLeft', 'unused', 'unused', 'unused', 'score', 'own0', 'own1', 'own2', 'owed',
+    'level', 'xp', 'nextXp', 'option0', 'option1', 'option2', 'choiceLeft', 'unused', 'unused', 'unused', 'score', 'own0', 'own1', 'own2', 'owed', 'untilDay',
   ];
 
   MJ.SCREEN = { TITLE: 0, PLAYING: 1, LOST: 4, PICKING: 5 };
@@ -5546,6 +5548,8 @@ window.MJ = window.MJ || {};
       /** Time for the title, the music and the snow. It never moves a game on. */
       frame: (seconds) => e.mj_frame(h, seconds),
       look: (x, y, reach) => e.mj_look?.(h, x, y, reach),
+      /** Says that the page can draw a model, so that the rules stop using a stand-in for it. */
+      loaded(mesh) { e.mj_model(h, mesh); },
       hover: (aim, which, x, y) => e.mj_hover(h, aim, which, x, y),
 
       stats() {
@@ -5919,6 +5923,7 @@ window.MJ = window.MJ || {};
     const pack = JSON.parse($('pack').textContent), bin = bytesOf('pack-bin').buffer;
     await next();
     const renderer = MJ.createRenderer($('view'), { pack, bin, textures });
+    for (const mesh of renderer.loaded ?? []) blood.loaded(mesh);
     await next();
     const files = {};
     for (const tag of document.querySelectorAll('[id^="sound-"]')) files[tag.id.slice(6)] = bytesOf(tag.id).buffer;

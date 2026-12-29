@@ -8,7 +8,7 @@ window.MJ = window.MJ || {};
     'screen', 'day', 'time', 'side', 'tonight', 'left', 'cash', 'income', 'ammo', 'ammoStore', 'crew', 'beds', 'draw', 'supply',
     'near', 'killed', 'bombRest', 'bombFull', 'sleighRest', 'sleighFull', 'rally', 'bounty', 'hq', 'output', 'guards', 'selected',
     'inspected', 'lostPeople', 'built', 'unused', 'unused', 'unused', 'night', 'shake', 'hitX', 'hitY', 'sinceHit',
-    'level', 'xp', 'nextXp', 'option0', 'option1', 'option2', 'choiceLeft', 'unused', 'unused', 'unused', 'score', 'own0', 'own1', 'own2', 'owed',
+    'level', 'xp', 'nextXp', 'option0', 'option1', 'option2', 'choiceLeft', 'unused', 'unused', 'unused', 'score', 'own0', 'own1', 'own2', 'owed', 'untilDay',
   ];
 
   MJ.SCREEN = { TITLE: 0, PLAYING: 1, LOST: 4, PICKING: 5 };
@@ -78,6 +78,8 @@ window.MJ = window.MJ || {};
       /** Time for the title, the music and the snow. It never moves a game on. */
       frame: (seconds) => e.mj_frame(h, seconds),
       look: (x, y, reach) => e.mj_look?.(h, x, y, reach),
+      /** Says that the page can draw a model, so that the rules stop using a stand-in for it. */
+      loaded(mesh) { e.mj_model(h, mesh); },
       hover: (aim, which, x, y) => e.mj_hover(h, aim, which, x, y),
 
       stats() {

@@ -64,6 +64,7 @@ window.MJ = window.MJ || {};
     const pack = JSON.parse($('pack').textContent), bin = bytesOf('pack-bin').buffer;
     await next();
     const renderer = MJ.createRenderer($('view'), { pack, bin, textures });
+    for (const mesh of renderer.loaded ?? []) blood.loaded(mesh);
     await next();
     const files = {};
     for (const tag of document.querySelectorAll('[id^="sound-"]')) files[tag.id.slice(6)] = bytesOf(tag.id).buffer;
