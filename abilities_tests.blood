@@ -1,0 +1,155 @@
+namespace mediajel_christmas
+
+test "an ability is refused while it rests, off the map, and when the hero is out" {
+    let g = people_field(.Cortney, 40.0, 40.0)
+    assert g.ability(0, -5.0, 40.0) == .Some(.OffMap)
+    assert g.ability(3, 40.0, 40.0) == .Some(.NobodyThere)
+    assert g.ability(0, 45.0, 40.0) is .None
+    assert g.units[0].rest == Hero.rest(.Cortney)
+    assert g.cues.contains(.Ability)
+    assert g.ability(0, 45.0, 40.0) == .Some(.NotReady)
+    people_run(mut g, Hero.rest(.Cortney) + 0.1)
+    assert g.ability(0, 45.0, 40.0) is .None
+    g.units[0].rest = 0.0
+    g.units[0].out = true
+    assert g.ability(0, 45.0, 40.0) == .Some(.NobodyThere)
+    g.units[0].out = false
+    g.screen = .Leveling
+    assert g.ability(0, 45.0, 40.0) == .Some(.NotPlaying)
+}
+
+test "abilities that happen where the hero stands don't care about the pointer" {
+    let g = people_field(.Jake, 40.0, 40.0)
+    assert g.ability(0, -50.0, 999.0) is .None
+}
+
+test "all hands: ten seconds of rally" {
+    let g = people_field(.Jake, 40.0, 40.0)
+    assert g.ability(0, 0.0, 0.0) is .None
+    assert g.rally == 10.0
+    assert guns_count(g, .Rally) > 0
+}
+
+test "backup: six people for 35 seconds" {
+    let g = people_field(.Sadie, 40.0, 40.0)
+    for y in 36..45u64 { let _ = g.raise(.Wall, 41, y) }
+    assert g.ability(0, 0.0, 0.0) is .None
+    assert g.units.len() == 7
+    for i in 1..7u64 {
+        assert g.units[i].role == .Backup
+        assert people_gap(g.units[i], 40.0, 40.0) < 5.0
+        assert g.units[i].x < 41.0
+    }
+    people_run(mut g, 34.0)
+    assert g.units.len() == 7
+    people_run(mut g, 1.5)
+    assert g.units.len() == 1
+    assert g.lost_people == 0
+}
+
+test "hotfix: 130 damage and three seconds of stun within seven cells" {
+    let g = people_field(.Dana, 40.0, 40.0)
+    let near = guns_target(mut g, 46.5, 40.0)
+    let far = guns_target(mut g, 47.5, 40.0)
+    assert g.ability(0, 0.0, 0.0) is .None
+    assert guns_harm(g, near) == 130.0 && g.zombies[near].stun == 3.0
+    assert guns_harm(g, far) == 0.0 && g.zombies[far].stun == 0.0
+    assert guns_count(g, .Pulse) == 1
+}
+
+test "hotfix works on the swarm as it stands, not as it was last sorted" {
+    let g = people_field(.Dana, 40.0, 40.0)
+    for _ in 0..9u64 { let _ = guns_target(mut g, 90.0, 90.0) }
+    g.sort_herd()
+    g.zombies.clear()
+    let near = guns_target(mut g, 42.0, 40.0)
+    assert g.ability(0, 0.0, 0.0) is .None
+    assert guns_harm(g, near) == 130.0
+}
+
+test "media blitz: nine shells over three seconds, within six cells of the spot" {
+    let g = people_field(.Jenny, 40.0, 40.0)
+    assert g.ability(0, 50.0, 50.0) is .None
+    assert g.shots.len() == 9
+    let last = 0.0
+    for s in g.shots {
+        assert s.kind == .Shell
+        assert std.f32.hypot(s.to_x - 50.0, s.to_y - 50.0) <= 6.0
+        if s.age < last { last = s.age }
+    }
+    assert last < -2.0 && last >= -3.0
+    people_play(mut g, 4.5)
+    assert g.shots.is_empty()
+    assert g.stains.len() == 9
+}
+
+test "go viral: a lure for everything within 22 cells, for eight seconds" {
+    let g = people_field(.Cortney, 40.0, 40.0)
+    assert g.ability(0, 50.0, 50.0) is .None
+    assert g.lures.len() == 1
+    assert g.lures[0].x == 50.0 && g.lures[0].reach == 22.0 && g.lures[0].left == 8.0
+    assert guns_count(g, .Flare) == 1
+}
+
+test "a flare burns and lures for eight seconds of play, no more and no less" {
+    let g = people_field(.Cortney, 40.0, 40.0)
+    assert g.ability(0, 50.0, 50.0) is .None
+    for _ in 0..234u64 { g.advance(STEP) }
+    assert g.lures.len() == 1 && guns_count(g, .Flare) == 1
+    for _ in 0..12u64 { g.advance(STEP) }
+    assert g.lures.is_empty() && guns_count(g, .Flare) == 0
+}
+
+test "retention: buildings get half back, people all of it, and the knocked out stand up" {
+    let g = people_field(.Megan, 40.0, 40.0)
+    g.add_unit(.Lead(.Ben), 45.0, 40.0)
+    g.add_unit(.Guard, 46.0, 40.0)
+    g.add_unit(.Lead(.Jake), 40.0, 60.0)
+    let hut = g.raise(.Bunkhouse, 44, 44)
+    let nest = g.raise(.GunNest, 36, 40)
+    let away = g.raise(.GunNest, 36, 60)
+    g.buildings[hut].hp = 50.0
+    g.buildings[nest].hp = 400.0
+    g.buildings[away].hp = 50.0
+    g.units[1].hp = 0.0
+    g.units[2].hp = 10.0
+    g.units[3].hp = 0.0
+    people_run(mut g, STEP)
+    assert g.ability(0, 0.0, 0.0) is .None
+    assert g.buildings[hut].hp == 300.0
+    assert g.buildings[nest].hp == 450.0
+    assert g.buildings[away].hp == 50.0
+    assert !g.units[1].out && g.units[1].hp == 260.0
+    assert g.units[2].hp == 110.0
+    assert g.units[3].out
+    assert guns_count(g, .Mend) > 0
+}
+
+test "ship it: three sentries on free ground around the spot, for 40 seconds" {
+    let g = people_field(.Ben, 50.0, 50.0)
+    for y in 48..52u64 { for x in 48..52u64 { if (x + y) % 3 == 0 { g.ground[cell(x, y)] = .Pine } } }
+    g.add_zombie(.Shambler, 51.5, 50.5, .Walking)
+    let before = g.buildings.len()
+    assert g.ability(0, 50.0, 50.0) is .None
+    assert g.buildings.len() == before + 3
+    for i in before..before + 3 {
+        let b = g.buildings[i]
+        assert b.kind == .Sentry && b.left == 40.0
+        assert g.ground[cell(b.x, b.y)] == .Snow
+        assert !(b.x == 51 && b.y == 50) && !(b.x == 50 && b.y == 50)
+        assert std.f32.hypot(b.mid_x() - 50.0, b.mid_y() - 50.0) < 6.0
+    }
+}
+
+test "ship it is refused where nothing can stand, and costs no rest" {
+    let g = people_field(.Ben, 50.0, 50.0)
+    for y in 0..40u64 { for x in 0..40u64 { g.ground[cell(x, y)] = .Rock } }
+    assert g.ability(0, 15.0, 15.0) == .Some(.Blocked)
+    assert g.units[0].rest == 0.0
+}
+
+test "close the deal: fifteen seconds of bounty" {
+    let g = people_field(.Hannah, 40.0, 40.0)
+    assert g.ability(0, 0.0, 0.0) is .None
+    assert g.bounty == 15.0
+}

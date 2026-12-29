@@ -1,0 +1,183 @@
+namespace mediajel_christmas
+
+/// A bare valley with nothing in it.
+priv fn bare() -> Game {
+    let g = Game { screen: .Playing, seed: 1 }
+    for _ in 0..CELLS {
+        g.ground.push(.Snow)
+        g.sites.push(0)
+    }
+    g
+}
+
+priv fn drawn(v: View, mesh: u64) -> u64 { v.racks[mesh].len() / INSTANCE_SIZE }
+
+/// Puts a building on the map without asking town.blood.
+priv fn put(mut g: Game, kind: Kind, x: u64, y: u64) {
+    g.buildings.push(Building { kind, x, y, hp: kind.plan().health, age: 9.0 })
+    let size = kind.plan().size
+    for dy in 0..size { for dx in 0..size { g.sites[cell(x + dx, y + dy)] = g.buildings.len().to_u16() } }
+    g.layout += 1
+}
+
+test "a gun nest is drawn as a base and a gun that points where it aims" {
+    let g = bare()
+    put(mut g, .GunNest, 60, 60)
+    g.buildings[0].aim = 1.25
+    let v = View.new()
+    v.draw(g)
+    assert drawn(v, 7) == 1 && drawn(v, 13) == 1
+    assert v.racks[13][3] == 1.25
+    assert v.racks[7][0] == 61.0 && v.racks[7][1] == 61.0
+}
+
+test "what's gone isn't drawn" {
+    let g = bare()
+    put(mut g, .Bunkhouse, 60, 60)
+    g.buildings[0].up = false
+    let v = View.new()
+    v.draw(g)
+    assert drawn(v, 1) == 0
+}
+
+test "things beyond the camera's reach are left out" {
+    let g = bare()
+    put(mut g, .Bunkhouse, 60, 60)
+    put(mut g, .Bunkhouse, 100, 60)
+    let v = View.new()
+    v.eye_x = 61.0
+    v.eye_y = 61.0
+    v.reach = 20.0
+    v.draw(g)
+    assert drawn(v, 1) == 1
+}
+
+test "drawing twice gives the same picture, not twice as much" {
+    let g = bare()
+    put(mut g, .Hq, 62, 62)
+    let v = View.new()
+    v.draw(g)
+    v.draw(g)
+    assert drawn(v, 0) == 1
+}
+
+test "zombies walk, bite, sleep and lie down in their own clips" {
+    let g = bare()
+    for mood in [Mood.Asleep, Mood.Walking, Mood.Biting] { g.zombies.push(Zombie { breed: .Brute, x: 64.0, y: 64.0, hp: 10.0, mood }) }
+    g.corpses.push(Corpse { breed: .Brute, x: 60.0, y: 60.0, heading: 0.0, luck: 0.5 })
+    let v = View.new()
+    v.draw(g)
+    let clips = [v.racks[34][5], v.racks[34][15], v.racks[34][25], v.racks[34][35]]
+    assert clips == [0.0, 1.0, 3.0, 4.0]
+}
+
+test "a dead zombie waiting to be buried isn't drawn standing" {
+    let g = bare()
+    g.zombies.push(Zombie { breed: .Runner, x: 64.0, y: 64.0, hp: 0.0 })
+    let v = View.new()
+    v.draw(g)
+    assert drawn(v, 33) == 0
+}
+
+test "gates turn to stand in line with their walls" {
+    let g = bare()
+    put(mut g, .Gate, 50, 50)
+    put(mut g, .Wall, 50, 49)
+    put(mut g, .Gate, 70, 70)
+    put(mut g, .Wall, 69, 70)
+    let v = View.new()
+    v.draw(g)
+    assert v.racks[6][3] != v.racks[6][13]
+}
+
+test "the map marks people over buildings over ground" {
+    let g = bare()
+    g.ground[cell(3, 3)] = .Road
+    put(mut g, .Wall, 5, 5)
+    g.zombies.push(Zombie { breed: .Runner, x: 9.5, y: 9.5, hp: 5.0 })
+    g.units.push(Unit { role: .Lead(.Dana), x: 5.5, y: 5.5, hp: 1.0, full: 1.0 })
+    let out: Vec<u8> = []
+    for _ in 0..CELLS { out.push(0) }
+    assert write_minimap(g, mut out) == 1
+    assert out[cell(3, 3)] == 1 && out[cell(9, 9)] == 9 && out[cell(5, 5)] == 8
+}
+
+test "light falls near buildings, and is sent once for each layout" {
+    let g = bare()
+    put(mut g, .Floodlight, 40, 40)
+    let v = View.new()
+    let out: Vec<u8> = []
+    for _ in 0..CELLS * 3 { out.push(0) }
+    assert v.write_light(g, mut out) == 1
+    assert out[cell(41, 40) * 3] > 100
+    assert out[cell(90, 90) * 3] == 0
+    assert v.write_light(g, mut out) == 0
+    put(mut g, .Wall, 42, 42)
+    assert v.write_light(g, mut out) == 1
+}
+
+test "walking wears the snow down where people walk" {
+    let g = bare()
+    g.zombies.push(Zombie { breed: .Shambler, x: 20.5, y: 20.5, hp: 5.0 })
+    let v = View.new()
+    for _ in 0..60u64 { v.tread(g, 0.05) }
+    assert v.trodden[cell(20, 20)] > 0.4
+    assert v.trodden[cell(22, 20)] == 0.0
+}
+
+test "a building is centred on the pointer" {
+    assert corner(64.0, 4) == 62
+    assert corner(64.5, 1) == 64
+    assert corner(0.1, 2) == 0
+    assert corner(127.9, 4) == 124
+}
+
+/// The page has everything there is.
+const ALL_MODELS: u64 = (1 << 27) - 1
+
+/// Somebody with `ahead` guards before them in the list.
+priv fn crowd(role: Role, ahead: u64) -> Game {
+    let g = bare()
+    for i in 0..ahead { g.units.push(Unit { id: 90 + i.to_u32(), role: .Guard, x: 50.0, y: 50.0, hp: 9.0, full: 9.0 }) }
+    g.units.push(Unit { id: 7, role, x: 60.0, y: 60.0, hp: 9.0, full: 9.0 })
+    g
+}
+
+/// The number that picks the coat's colour of the only one drawn with a model.
+priv fn coat(g: Game, mesh: u64) -> f32 {
+    let v = View.new()
+    v.models = ALL_MODELS
+    v.draw(g)
+    assert drawn(v, mesh) == 1
+    v.racks[mesh][INSTANCE_SIZE - 1]
+}
+
+test "contractors and the three new heroes keep the colour of their coat wherever they are in the list" {
+    assert coat(crowd(.Mate(.Sean), 0), 53) == coat(crowd(.Mate(.Sean), 3), 53)
+    assert coat(crowd(.Lead(.Lauren), 0), 48) == coat(crowd(.Lead(.Lauren), 2), 48)
+}
+
+test "no two people without a likeness wear the same coat" {
+    let coats: Vec<f32> = []
+    for i in 0..MATE_COUNT { coats.push(coat(crowd(.Mate(mate_at(i)), 0), 53)) }
+    for i in 8..11u64 { coats.push(coat(crowd(.Lead(hero_at(i)), 0), 48)) }
+    for i in 0..coats.len() { for j in 0..i { assert coats[i] != coats[j] } }
+}
+
+test "a contractor is drawn as a guard until the page has their model" {
+    let v = View.new()
+    v.draw(crowd(.Mate(.Kim), 0))
+    assert drawn(v, 49) == 1 && drawn(v, 53) == 0
+}
+
+test "a drone has a model of its own as soon as the page has it" {
+    let g = bare()
+    g.boosts.drones.push(Drone { owner: 0, x: 60.0, y: 60.0, turn: 0.0, left: 5.0, clock: 1.0 })
+    let v = View.new()
+    v.draw(g)
+    assert drawn(v, 69) == 0
+    let before = v.sprites.len()
+    v.models = ALL_MODELS
+    v.draw(g)
+    assert drawn(v, 69) == 1 && v.sprites.len() < before
+}

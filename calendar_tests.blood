@@ -1,0 +1,384 @@
+namespace mediajel_christmas
+
+const TRIO: [Hero; 3] = [.Dana, .Megan, .Ben]
+
+priv fn new_game(seed: u64) -> Game {
+    let g = Game.new(seed)
+    g.start(crew_of(TRIO))
+    g
+}
+
+/// Runs whole steps, picking the first cards every morning.
+priv fn live(mut g: Game, seconds: f32) {
+    for _ in 0..(seconds / STEP).to_u64() {
+        if g.screen == .Leveling { everybody_picks(mut g) }
+        g.advance(STEP)
+    }
+}
+
+/// Starts the given day at dawn, with its door already opened and nobody in the valley.
+priv fn at_dawn_of(day: u64) -> Game {
+    let g = new_game(5)
+    g.day = day - 1
+    g.time = DAY_LEN - STEP
+    g.arrivals.clear()
+    g.zombies.clear()
+    g.advance(STEP * 2.0)
+    everybody_picks(mut g)
+    g.news.clear()
+    g.cues.clear()
+    g
+}
+
+priv fn count_breed(g: Game, breed: Breed) -> u64 {
+    let n: u64 = 0
+    for a in g.arrivals { if a.breed == breed { n += 1 } }
+    n
+}
+
+test "a new game is the title over an empty valley" {
+    let g = Game.new(3)
+    assert g.screen == .Title
+    assert g.ground.len() == CELLS && g.sites.len() == CELLS
+    assert g.buildings.is_empty() && g.units.is_empty() && g.arrivals.is_empty()
+}
+
+test "a game starts at dawn on 18 December with headquarters, three heroes and a little money" {
+    let g = new_game(3)
+    assert g.screen == .Playing && g.day == 0 && g.time == 0.0
+    assert g.buildings.len() == 1 && g.buildings[0].kind == .Hq
+    assert g.building_at(62.5, 62.5) == .Some(0) && g.building_at(65.5, 65.5) == .Some(0)
+    assert g.cash == 600.0 && g.ammo == 150.0
+    assert g.units.len() == 3
+    for i in 0..3u64 {
+        assert g.units[i].role == .Lead(TRIO[i])
+        assert g.building_at(g.units[i].x, g.units[i].y) is .None
+        assert (g.units[i].x - 64.0).abs() < 5.0 && (g.units[i].y - 64.0).abs() < 5.0
+    }
+    assert g.news.len() == 1 && g.cues.contains(.Dawn)
+}
+
+test "Jake brings money along" {
+    let g = Game.new(3)
+    g.start(crew_of([.Jake, .Dana, .Ben]))
+    assert g.cash == 1000.0
+}
+
+test "starting again clears the last game but keeps the animation clock" {
+    let g = new_game(3)
+    live(mut g, 4.0)
+    g.raise(.Accounts, 70, 60)
+    g.killed = 40
+    g.gifts.push(.HotLoads)
+    let wall = g.wall
+    g.start(crew_of(TRIO))
+    assert g.wall == wall
+    assert g.buildings.len() == 1 && g.killed == 0 && g.gifts.is_empty() && g.day == 0
+}
+
+test "the same seed gives the same week" {
+    let a = new_game(11)
+    let b = new_game(11)
+    assert a.side == b.side && a.tonight == b.tonight
+    for i in 0..CELLS { if a.ground[i] != b.ground[i] { assert false } }
+    let sides: Vec<Side> = []
+    for seed in 0..40u64 {
+        let g = new_game(seed)
+        if !sides.contains(g.side) { sides.push(g.side) }
+    }
+    assert sides.len() == 4
+}
+
+test "the clock runs in whole steps and small frames add up" {
+    let g = new_game(3)
+    g.advance(STEP * 0.6)
+    assert g.time == 0.0
+    g.advance(STEP * 0.6)
+    assert g.time == STEP
+    let before = g.time
+    for _ in 0..144u64 { g.advance(1.0 / 144.0) }
+    assert (g.time - before - 1.0).abs() < 0.05
+}
+
+test "a long pause doesn't make the game race to catch up" {
+    let g = new_game(3)
+    g.advance(30.0)
+    assert g.time <= STEP * 8.5
+    let after = g.time
+    g.advance(0.0)
+    assert g.time == after
+}
+
+test "only the animation clock runs while cards are being picked, or after the end" {
+    let g = new_game(3)
+    for screen in [Screen.Leveling, Screen.Lost] {
+        g.screen = screen
+        let wall = g.wall
+        g.advance(0.1)
+        assert g.time == 0.0
+        assert g.wall > wall
+    }
+}
+
+test "tonight's swarm is known at dawn, and whoever has set out by dusk is counted once" {
+    let g = new_game(3)
+    g.zombies.clear()
+    assert g.tonight > 0 && g.arrivals.len() == g.tonight
+    assert g.left_tonight() == g.tonight
+    live(mut g, DUSK - 1.0)
+    assert !g.is_night()
+    assert g.zombies.len() > 0 && g.arrivals.len() + g.zombies.len() == g.tonight
+    assert g.left_tonight() == g.tonight
+}
+
+test "at dusk the horn sounds, once" {
+    let g = new_game(3)
+    live(mut g, DUSK - 0.5)
+    g.news.clear()
+    g.cues.clear()
+    live(mut g, 1.0)
+    assert g.is_night()
+    assert g.cues.contains(.Horn)
+    assert g.news.len() == 1
+    g.cues.clear()
+    live(mut g, 1.0)
+    assert !g.cues.contains(.Horn)
+}
+
+test "the swarm walks on from the announced side, some before dusk and some after" {
+    for seed in 0..6u64 {
+        let g = new_game(seed)
+        g.zombies.clear()
+        let came: u64 = 0
+        while came < g.tonight && g.time < DAY_LEN - 10.0 {
+            live(mut g, STEP * 1.1)
+            // Whoever is new stands last in the list.
+            if g.zombies.len() <= came { continue }
+            let z = g.zombies[g.zombies.len() - 1]
+            came = g.zombies.len()
+            let edge = match g.side {
+                .North => z.y,
+                .South => MAP_F - z.y,
+                .West => z.x,
+                .East => MAP_F - z.x,
+            }
+            assert z.mood != .Asleep && !g.ground[cell_at(z.x, z.y)].blocks()
+            assert edge < 5.0
+        }
+        assert came == g.tonight && g.arrivals.is_empty()
+    }
+}
+
+test "sleepers don't count as tonight's swarm" {
+    let g = new_game(3)
+    g.zombies.clear()
+    g.arrivals.clear()
+    g.add_zombie(.Shambler, 20.0, 20.0, .Asleep)
+    assert g.left_tonight() == 0
+    g.add_zombie(.Shambler, 20.0, 20.0, .Walking)
+    g.add_zombie(.Shambler, 20.0, 20.0, .Walking)
+    g.zombies[2].hp = 0.0
+    assert g.left_tonight() == 1
+}
+
+test "whoever the forecast names is who comes" {
+    for day in [1u64, 4, 6, 11, 24] {
+        let g = at_dawn_of(day)
+        let night = g.night(day + 1)
+        assert g.day == day && g.side == night.side
+        assert g.arrivals.len() == g.tonight && g.tonight >= night.total
+        assert count_breed(g, .Shambler) == night.count(.Shambler)
+        assert count_breed(g, .Runner) == night.count(.Runner)
+        assert count_breed(g, .Bloater) == night.count(.Bloater)
+        assert count_breed(g, .Turned) == 0
+        for a in g.arrivals { assert night.comes_from(a.side) }
+        for i in 0..4 { assert !night.comes_from(side_at(i)) || g.arrivals.any({ a => a.side == side_at(i) }) }
+    }
+}
+
+test "the boss walks on after half the swarm, from the main side" {
+    let g = at_dawn_of(4)
+    let place = 0u64
+    for i in 0..g.arrivals.len() { if g.arrivals[i].breed == .Butcher { place = i } }
+    assert count_breed(g, .Butcher) == 1 && g.arrivals[place].side == g.side
+    assert place + 1 >= g.tonight / 2 && place <= g.tonight / 2 + 1
+}
+
+test "the first night brings shamblers only" {
+    let g = new_game(3)
+    assert count_breed(g, .Shambler) == g.tonight
+}
+
+test "two nights running never come from the same side" {
+    let g = new_game(9)
+    let last = g.side
+    for _ in 0..4u64 {
+        g.arrivals.clear()
+        g.zombies.clear()
+        g.time = DAY_LEN - STEP
+        g.advance(STEP * 2.0)
+        everybody_picks(mut g)
+        assert g.side != last
+        last = g.side
+    }
+}
+
+test "every morning from the 19th there are cards to pick" {
+    let g = new_game(3)
+    assert g.players[0].options.is_empty()
+    g.time = DAY_LEN - STEP * 0.5
+    g.advance(STEP * 1.1)
+    assert g.screen == .Leveling && g.day == 1
+    assert g.time < 1.0
+    for p in g.players { assert p.options.len() == 6 }
+    assert g.cues.contains(.Dawn)
+}
+
+test "zombies still about at dawn don't hold up the day, and keep coming" {
+    let g = new_game(3)
+    g.zombies.clear()
+    g.arrivals.clear()
+    // Too many for a beaten swarm, so nobody falls in the light.
+    for i in 0..10 { g.add_zombie(.Shambler, 20.0 + i.to_f32(), 20.0, .Walking) }
+    g.time = DAY_LEN - STEP * 0.5
+    g.advance(STEP * 1.1)
+    assert g.day == 1
+    assert g.zombies.len() == 10 && g.zombies.all({ z => z.hp > 0.0 })
+}
+
+test "a year-end bonus is paid at once" {
+    let g = new_game(3)
+    let cash = g.cash
+    g.take_gift(.YearEndBonus)
+    assert g.cash == cash + 600.0
+}
+
+test "steel plate strengthens the walls that already stand" {
+    let g = new_game(3)
+    let whole = g.raise(.Wall, 70, 60)
+    let half = g.raise(.Gate, 71, 60)
+    let nest = g.raise(.GunNest, 72, 60)
+    g.buildings[half].hp *= 0.5
+    g.take_gift(.SteelPlate)
+    assert g.buildings[whole].hp == g.full_health(.Wall)
+    assert (g.buildings[half].hp - g.full_health(.Gate) * 0.5).abs() < 1.0
+    assert g.buildings[nest].hp == g.full_health(.GunNest)
+}
+
+test "a big swarm gets to town in waves, and all of it before the longest night is over" {
+    let g = at_dawn_of(13)
+    assert g.tonight >= 5500
+    // Until they muster, this is when they should be there.
+    let at = [a.at for a in g.arrivals]
+    let widest: f32 = 0.0
+    let lulls: u64 = 0
+    for i in 1..at.len() {
+        // The last to come is first in the list.
+        assert at[i] <= at[i - 1]
+        if at[i - 1] - at[i] > 1.5 { lulls += 1 }
+        widest = std.f32.max(widest, at[i - 1] - at[i])
+    }
+    assert lulls == 3 && widest < 6.0
+    assert at[at.len() - 1] >= DUSK + 10.0 && at[0] < DUSK + 55.0
+}
+
+test "those who find the valley full wait at its edge, and still come the day after" {
+    let g = at_dawn_of(13)
+    let _ = g.raise(.Generator, 70, 60)
+    while g.zombies.len() < 5900 { g.add_zombie(.Shambler, 20.0, 20.0, .Asleep) }
+    g.time = DAY_LEN - STEP * 2.5
+    g.advance(STEP * 1.1)
+    assert g.zombies.len() == 6000
+    let waiting = g.arrivals.len()
+    assert waiting == 5500 - 100
+    g.zombies.truncate(100)
+    g.advance(STEP * 2.0)
+    assert g.day == 14 && g.arrivals.len() == g.tonight
+    assert g.zombies.len() >= waiting
+}
+
+test "there's no last day: after the seventh night comes the eighth" {
+    let g = at_dawn_of(6)
+    g.time = DAY_LEN - STEP
+    g.advance(STEP * 2.0)
+    assert g.screen == .Leveling && g.day == 7
+    assert g.cues.contains(.Win)
+    assert g.news.any({ line => line.contains("You held Christmas Eve") })
+    let later = at_dawn_of(30)
+    assert later.screen == .Playing && later.tonight >= 5500
+}
+
+test "after the seventh, every fifth night held is a milestone" {
+    let held = [n for n in 0..30 if is_milestone(n)]
+    assert held == [7, 12, 17, 22, 27]
+}
+
+test "on easy HQ is whole again in the morning, otherwise it isn't" {
+    for difficulty in 0..5 {
+        let g = Game.new(3)
+        g.start(crew_of(TRIO), difficulty)
+        g.buildings[0].hp = 1000.0
+        g.time = DAY_LEN - STEP
+        g.advance(STEP * 2.0)
+        assert g.day == 1
+        assert (g.buildings[0].hp == g.full_health(.Hq)) == (difficulty == 0)
+    }
+}
+
+test "tonight's zombies have tonight's health, and a boss more on top" {
+    let g = at_dawn_of(29)
+    let night = g.night(30)
+    g.add_zombie(.Shambler, 20.0, 20.0, .Walking)
+    g.add_zombie(.Butcher, 30.0, 20.0, .Walking)
+    assert g.zombies[0].hp == Breed.body(.Shambler).health * night.health && g.zombies[0].full == g.zombies[0].hp
+    // Three players, and the second time round.
+    assert (night.rank - 1.5 * 2.2).abs() < 0.001
+    assert g.zombies[1].hp == Breed.body(.Butcher).health * night.health * night.rank
+}
+
+test "a gift that comes again has less effect each time" {
+    let fresh = new_game(3)
+    assert fresh.gift_share(.HotLoads) == 0.0
+    fresh.gifts = [.HotLoads]
+    assert fresh.gift_share(.HotLoads) == 1.0
+    fresh.gifts = [.HotLoads, .BunkBeds, .HotLoads]
+    assert fresh.gift_share(.HotLoads) == 1.5
+}
+
+test "the scene behind the title is a walled town at night with a swarm around it" {
+    let g = Game.new(3)
+    g.show_off()
+    assert g.screen == .Title && g.is_night()
+    assert g.zombies.len() >= 1100
+    assert g.units.len() == 3
+    let kinds: Vec<Kind> = []
+    for i in 0..g.buildings.len() {
+        let b = g.buildings[i]
+        if !kinds.contains(b.kind) { kinds.push(b.kind) }
+        // Nothing overlaps: every cell of every building is its own.
+        let size = b.kind.plan().size
+        for y in b.y..b.y + size {
+            for x in b.x..b.x + size {
+                assert g.sites[cell(x, y)] == (i + 1).to_u16()
+                assert !g.ground[cell(x, y)].blocks()
+            }
+        }
+    }
+    assert kinds.len() == KIND_COUNT - 1
+    assert g.output() == 1.0
+    for z in g.zombies { assert !g.ground[cell_at(z.x, z.y)].blocks() }
+}
+
+test "the title scene never loses its headquarters and never runs dry" {
+    let g = Game.new(3)
+    g.show_off()
+    live(mut g, 1.0)
+    g.zombies.clear()
+    g.ammo = 0.0
+    for i in 0..g.buildings.len() { g.damage_building(i, 300.0) }
+    live(mut g, 30.0)
+    assert g.screen == .Title
+    assert g.zombies.len() > 300
+    assert g.ammo > 100.0
+    assert g.news.is_empty()
+}

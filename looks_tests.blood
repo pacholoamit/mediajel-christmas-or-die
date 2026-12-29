@@ -1,0 +1,26 @@
+namespace mediajel_christmas
+
+test "every kind is drawn, with a stand-in until the page has its model" {
+    let g = Game { screen: .Playing, seed: 1 }
+    for i in 0..BREED_COUNT { g.zombies.push(Zombie { breed: breed_at(i), x: 60.0, y: 60.0, hp: 5.0, full: 5.0 }) }
+    let v = View.new()
+    v.draw_swarm(g)
+    let standing: u64 = 0
+    for rack in v.racks { standing += rack.len() / INSTANCE_SIZE }
+    assert standing == BREED_COUNT
+    for mesh in 54..65 { assert v.racks[mesh].is_empty() }
+    v = View.new()
+    for mesh in 54..65u64 { v.models |= 1u64 << (mesh - 53) }
+    v.draw_swarm(g)
+    for mesh in 54..65 { assert v.racks[mesh].len() == INSTANCE_SIZE }
+}
+
+test "a tunneler under the ground is only a mound, and a leaping krampus is up in the air" {
+    let g = Game { screen: .Playing, seed: 1 }
+    g.zombies.push(Zombie { breed: .Tunneler, x: 60.0, y: 60.0, hp: 5.0, act: .Under })
+    g.zombies.push(Zombie { breed: .Krampus, x: 60.0, y: 60.0, hp: 5.0, act: .Leaping, clock: 0.45 })
+    let v = View.new()
+    v.draw_swarm(g)
+    assert v.racks[33].is_empty() && v.racks[59].is_empty()
+    assert v.racks[35][2] > 2.0
+}

@@ -1,0 +1,440 @@
+namespace mediajel_christmas
+
+priv fn levels_game(a: Hero, b: Hero, c: Hero) -> Game {
+    let g = Game.new(11)
+    g.start(crew_of([a, b, c]))
+    g.zombies.clear()
+    g.sort_herd()
+    g
+}
+
+priv fn plain_crew() -> Game { levels_game(.Megan, .Cortney, .Hannah) }
+
+priv fn alone(hero: Hero) -> Game {
+    let g = Game.new(11)
+    g.start(crew_of([hero]))
+    g.zombies.clear()
+    g.sort_herd()
+    g
+}
+
+priv fn grant(mut g: Game, u: Upgrade, times: u64, player: u64 = 0) { for _ in 0..times { g.learn(u, player) } }
+
+/// The upgrades somebody may pick from, without the gift.
+priv fn row(p: Player, own: bool) -> Vec<Upgrade> { [u for u in ranks_of(p.options) if u.is_own() == own] }
+
+priv fn all_different(us: Vec<Upgrade>) -> bool {
+    for i in 0..us.len() { for j in 0..i { if us[i] == us[j] { return false } } }
+    true
+}
+
+priv fn drop_one(mut g: Game, breed: Breed) {
+    g.add_zombie(breed, 80.0, 64.0, .Walking)
+    g.wound(g.zombies.len() - 1, 99999.0)
+    g.bury()
+}
+
+priv fn close_to(a: f32, b: f32) -> bool { (a - b).abs() < 0.01 * std.f32.max(1.0, b.abs()) }
+
+test "level up: kills teach, big ones more, and nobody learns behind the title" {
+    let g = plain_crew()
+    drop_one(mut g, .Shambler)
+    assert g.xp == 1.0
+    drop_one(mut g, .Brute)
+    assert g.xp == 9.0
+    drop_one(mut g, .Krampus)
+    assert g.xp == 69.0
+    g.screen = .Title
+    drop_one(mut g, .Shambler)
+    assert g.xp == 69.0
+}
+
+test "level up: enough experience counts a level, which is owed until morning, and the clock runs on" {
+    let g = alone(.Megan)
+    g.xp = g.next_level() - 1.0
+    g.tick()
+    assert g.screen == .Playing && g.level == 1
+    g.xp = g.next_level() + 2.0
+    g.tick()
+    assert g.screen == .Playing && g.level == 2 && g.owed == 1
+    assert close_to(g.xp, 2.0)
+    assert g.players[0].options.is_empty() && g.cues.contains(.LevelUp)
+    let time = g.time
+    g.tick()
+    assert g.time > time && g.level == 2 && g.owed == 1
+}
+
+test "level up: two levels at once are both owed" {
+    let g = alone(.Megan)
+    let first = g.next_level()
+    g.level = 2
+    let second = g.next_level()
+    g.level = 1
+    g.xp = first + second
+    g.check_level()
+    assert g.level == 3 && g.owed == 2 && g.xp == 0.0
+}
+
+test "level up: two or three a night, with the swarms there are" {
+    let g = alone(.Megan)
+    for swarm in [45.0f32, 135.0, 340.0, 780.0, 1400.0, 2700.0, 7500.0, 7500.0] {
+        g.xp += swarm
+        let before = g.level
+        while g.xp >= g.next_level() {
+            g.xp -= g.next_level()
+            g.level += 1
+        }
+        assert g.level - before >= 2 && g.level - before <= 5
+    }
+}
+
+test "level up: what's full isn't offered while there's enough else" {
+    let g = levels_game(.Jake, .Dana, .Ben)
+    grant(mut g, .Firepower, g.most(.Firepower))
+    grant(mut g, .Weapon, 5, 1)
+    let jakes: u64 = 0
+    for _ in 0..100u64 {
+        g.deal_cards()
+        for p in g.players { assert !p.options.contains(.Rank(.Firepower)) }
+        assert !g.players[1].options.contains(.Rank(.Weapon))
+        if g.players[0].options.contains(.Rank(.Weapon)) { jakes += 1 }
+        for p in mut g.players { p.options.clear() }
+    }
+    assert jakes > 10
+}
+
+test "level up: the last rank for the town is offered to one player only" {
+    let g = levels_game(.Jake, .Dana, .Ben)
+    for i in 0..UPGRADE_COUNT {
+        let u = upgrade_at(i)
+        if !u.is_own() { grant(mut g, u, g.most(u) - 1) }
+    }
+    g.deal_cards()
+    let seen: Vec<Upgrade> = []
+    for p in g.players { for u in row(p, false) { seen.push(u) } }
+    assert seen.len() == 6 && all_different(seen)
+}
+
+test "level up: when a row is full it goes on in small ranks" {
+    let g = alone(.Jake)
+    for i in 0..UPGRADE_COUNT { grant(mut g, upgrade_at(i), g.most(upgrade_at(i))) }
+    let punch = g.punch()
+    g.deal_cards()
+    assert row(g.players[0], false).len() == 2 && row(g.players[0], true).len() == 3 && all_different(ranks_of(g.players[0].options))
+    assert !g.players[0].options.contains(.Rank(.Ability)) && !g.players[0].options.contains(.Rank(.LongSight))
+    grant(mut g, .Firepower, 1)
+    assert close_to(g.punch(), punch + 0.03)
+}
+
+test "level up: a card can't be taken out of turn or off the list" {
+    let g = alone(.Megan)
+    assert g.take_upgrade(0, 0) == .Some(.NotPlaying)
+    g.deal_cards()
+    for i in 0..UPGRADE_COUNT + GIFT_COUNT + 3 {
+        if g.players[0].options.any({ c => c.number() == i }) { continue }
+        assert g.take_upgrade(0, i) == .Some(.NotReady)
+    }
+    assert g.screen == .Leveling && g.players[0].options.len() == 6
+}
+
+test "level up: every upgrade has its own number, name and words" {
+    let names: Vec<str> = []
+    for i in 0..UPGRADE_COUNT {
+        assert upgrade_at(i).index() == i
+        let (name, does) = upgrade_at(i).words(.Ben)
+        assert !name.is_empty() && !does.is_empty() && !names.contains(name)
+        names.push(name)
+    }
+}
+
+test "level up: a new game starts from nothing" {
+    let g = plain_crew()
+    grant(mut g, .Payroll, 2)
+    grant(mut g, .Tough, 2)
+    g.level = 9
+    g.xp = 5.0
+    g.start(crew_of([.Jake, .Dana, .Ben]))
+    assert g.level == 1 && g.xp == 0.0 && g.rank(.Payroll) == 0.0 && g.rank(.Tough) == 0.0
+    assert g.units[0].full == plain_crew().units[0].full
+}
+
+test "level up: guns hit harder, fire faster and reach farther" {
+    let g = plain_crew()
+    let rate = g.fire_rate()
+    g.raise(.GunNest, 70, 70)
+    let reach = g.reach(g.buildings[1])
+    g.launch_shell(64.0, 64.0, 70.0, 64.0, 0.0)
+    grant(mut g, .Firepower, 2)
+    grant(mut g, .Overclock, 2)
+    grant(mut g, .LongSight, 1)
+    g.launch_shell(64.0, 64.0, 70.0, 64.0, 0.0)
+    assert close_to(g.shots[1].damage, g.shots[0].damage * 1.24)
+    assert close_to(g.fire_rate(), rate * 1.2)
+    assert close_to(g.reach(g.buildings[1]), reach * 1.06)
+}
+
+test "level up: blasts grow, and focus brings the ability back sooner for its own hero only" {
+    let g = plain_crew()
+    g.launch_shell(64.0, 64.0, 70.0, 64.0, 0.0)
+    grant(mut g, .BigBangs, 2)
+    grant(mut g, .Focus, 5)
+    g.launch_shell(64.0, 64.0, 70.0, 64.0, 0.0)
+    assert close_to(g.shots[1].splash, g.shots[0].splash * 1.2)
+    g.ability(0, 64.0, 64.0)
+    g.ability(1, 64.0, 64.0)
+    assert close_to(g.units[0].rest, Hero.Megan.rest() / 1.5)
+    assert close_to(g.units[1].rest, Hero.Cortney.rest())
+}
+
+test "level up: more income and ammunition" {
+    let g = plain_crew()
+    let income = g.income()
+    let ammo = g.ammo_made()
+    grant(mut g, .Payroll, 1)
+    grant(mut g, .Munitions, 2)
+    assert g.income() > income * 1.05 && g.income() < income * 1.13
+    assert ammo > 0.0 && close_to(g.ammo_made(), ammo * 1.5)
+}
+
+test "level up: thicker steel strengthens what already stands, by its share of health" {
+    let g = plain_crew()
+    let full = g.full_health(.Hq)
+    g.buildings[0].hp = full * 0.5
+    grant(mut g, .ThickSteel, 1)
+    assert close_to(g.full_health(.Hq), full * 1.15)
+    assert close_to(g.buildings[0].hp, full * 1.15 * 0.5)
+}
+
+test "level up: tough heroes take more, others don't" {
+    let g = plain_crew()
+    let full = g.units[0].full
+    g.units[0].hp = full * 0.5
+    grant(mut g, .Tough, 1)
+    assert close_to(g.units[0].full, full * 1.25) && close_to(g.units[0].hp, full * 1.25 * 0.5)
+    assert g.units[1].full == full
+}
+
+/// Harm the people of a game do in two seconds to something big four cells from the first of them.
+priv fn harm_by(mut g: Game) -> f32 {
+    g.zombies.clear()
+    g.add_zombie(.Krampus, g.units[0].x + 4.0, g.units[0].y, .Asleep)
+    let full = g.zombies[0].hp
+    g.sort_herd()
+    for _ in 0..60u64 {
+        g.zombies[0].stun = 1.0
+        g.step_people()
+    }
+    full - g.zombies[0].hp
+}
+
+test "level up: a better weapon makes its own hero hit harder" {
+    let harm: Vec<f32> = []
+    for owner in [1u64, 0] {
+        let g = plain_crew()
+        grant(mut g, .Weapon, 1, owner)
+        g.units.truncate(1)
+        harm.push(harm_by(mut g))
+    }
+    assert harm[0] > 0.0 && close_to(harm[1], harm[0] * 1.35)
+}
+
+test "level up: guards hit harder beside a leader, not far from one or when they're knocked out" {
+    let harm: Vec<f32> = []
+    for (at, out) in [(3.0f32, false), (30.0, false), (3.0, true)] {
+        let g = alone(.Megan)
+        grant(mut g, .Leader, 2)
+        g.units = []
+        g.add_unit(.Guard, 64.0, 80.0)
+        g.add_unit(.Lead(.Megan), 64.0 - at, 80.0)
+        g.units[1].out = out
+        g.units[1].clock = 99.0
+        harm.push(harm_by(mut g))
+    }
+    assert harm[1] > 0.0 && close_to(harm[0], harm[1] * 1.4) && close_to(harm[2], harm[1])
+}
+
+test "level up: good boots" {
+    let far: Vec<f32> = []
+    for ranks in [0u64, 1] {
+        let g = people_field(.Dana, 40.0, 40.0)
+            grant(mut g, .Boots, ranks)
+        assert send_all(mut g, 60.0, 40.0) is .None
+        people_run(mut g, 2.0)
+        far.push(g.units[0].x - 40.0)
+    }
+    assert close_to(far[1], far[0] * 1.12)
+}
+
+test "level up: with a second wind heroes get up by themselves, half healthy" {
+    let g = people_field(.Dana, 40.0, 40.0)
+    g.units[0].hp = 0.0
+    people_run(mut g, 70.0)
+    assert g.units[0].out
+    grant(mut g, .SecondWind, 1)
+    people_run(mut g, STEP * 2.0)
+    assert !g.units[0].out && close_to(g.units[0].hp, g.units[0].full * 0.5)
+    grant(mut g, .SecondWind, 2)
+    g.units[0].hp = 0.0
+    people_run(mut g, 14.5)
+    assert g.units[0].out
+    people_run(mut g, 1.0)
+    assert !g.units[0].out
+}
+
+test "level up: a keen eye gets more out of kills near the hero" {
+    let g = alone(.Megan)
+    g.add_unit(.Guard, 64.0, 100.0)
+    grant(mut g, .Collector, 2)
+    g.units[0].x = 75.0
+    g.units[0].y = 64.0
+    let cash = g.cash
+    drop_one(mut g, .Shambler)
+    assert close_to(g.xp, 1.3) && (g.cash - cash - 0.2).abs() < 0.01
+    g.units[0].x = 64.0
+    drop_one(mut g, .Shambler)
+    assert close_to(g.xp, 2.3)
+}
+
+test "level up: fast hands mend sooner and faster" {
+    let mended: Vec<f32> = []
+    for ranks in [0u64, 2] {
+        let g = alone(.Jake)
+        grant(mut g, .FastHands, ranks)
+        g.buildings[0].hp = 100.0
+        for _ in 0..240u64 { g.step_town() }
+        mended.push(g.buildings[0].hp - 100.0)
+        g.buildings[0].quiet = 0.0
+        for _ in 0..240u64 { g.step_town() }
+        mended.push(g.buildings[0].hp - 100.0 - mended[mended.len() - 1])
+    }
+    assert mended[0] > 0.0 && close_to(mended[2], mended[0] * 1.8)
+    assert mended[1] == 0.0 && mended[3] > 0.0
+}
+
+test "level up: spare parts pay for what falls, not for what's sold" {
+    let back: Vec<f32> = []
+    for ranks in [0u64, 2] {
+        let g = alone(.Jake)
+        grant(mut g, .SpareParts, ranks)
+        let i = g.raise(.TeslaTree, 70, 70)
+        let cash = g.cash
+        g.damage_building(i, 9999.0)
+        back.push(g.cash - cash)
+    }
+    assert back[0] == 0.0 && close_to(back[1], 240.0 * 0.3)
+}
+
+test "level up: loose change pays for every kill" {
+    let g = plain_crew()
+    grant(mut g, .LooseChange, 2)
+    let cash = g.cash
+    drop_one(mut g, .Shambler)
+    assert (g.cash - cash - 0.4).abs() < 0.01
+}
+
+/// Harm a closed ring of walls does to a zombie that bites it for five seconds.
+priv fn wall_bite(ranks: u64) -> f32 {
+    let g = plain_crew()
+    grant(mut g, .LiveWire, ranks)
+    g.units.clear()
+    for k in 0..8u64 {
+        for (x, y) in [(60 + k, 60u64), (60 + k, 67u64), (60u64, 60 + k), (67u64, 60 + k)] {
+            if g.building_at(x.to_f32() + 0.5, y.to_f32() + 0.5) is .None { g.raise(.Wall, x, y) }
+        }
+    }
+    g.refresh_hunt()
+    g.add_zombie(.Brute, 70.0, 64.5, .Walking)
+    let full = g.zombies[0].hp
+    let bites: u64 = 0
+    for _ in 0..(5.0 / STEP).to_u64() {
+        for b in mut g.buildings { b.hp = 500.0 }
+        g.sort_herd()
+        g.step_horde()
+        if g.zombies[0].mood == .Biting { bites += 1 }
+    }
+    assert bites > 60
+    full - g.zombies[0].hp
+}
+
+test "level up: live wire shocks whatever bites a wall" {
+    assert wall_bite(0) == 0.0
+    assert wall_bite(2) > 10.0
+}
+
+/// Harm done to a bystander half a cell from the target of so many bullets.
+priv fn bystander_harm(ranks: u64) -> f32 {
+    let g = plain_crew()
+    grant(mut g, .ExplosiveRounds, ranks)
+    g.add_zombie(.Krampus, 80.0, 64.0, .Walking)
+    g.add_zombie(.Krampus, 80.0, 64.6, .Walking)
+    let full = g.zombies[1].hp
+    let round = GunRound { x: 70.0, y: 64.0, z: 1.0, barrel: 0.5, damage: 10.0, loud: 5.0 }
+    for _ in 0..200u64 { g.shoot_at(round, 0, false) }
+    full - g.zombies[1].hp
+}
+
+test "level up: some bullets explode and hurt those next to the target" {
+    assert bystander_harm(0) == 0.0
+    assert bystander_harm(1) > 0.0
+    assert bystander_harm(5) > bystander_harm(1)
+}
+
+test "level up: skills of Jake, Cortney and Hannah last longer or pay more" {
+    let g = levels_game(.Jake, .Cortney, .Hannah)
+    for i in 0..3u64 { grant(mut g, .Ability, 1, i) }
+    g.ability(0, 0.0, 0.0)
+    assert g.rally == 14.0
+    g.ability(1, 80.0, 64.0)
+    assert g.lures[0].left == 11.0 && g.effects.any { e => e.kind == .Flare && e.life == 11.0 }
+    g.ability(2, 0.0, 0.0)
+    let cash = g.cash
+    drop_one(mut g, .Shambler)
+    assert (g.cash - cash - 4.0).abs() < 0.01
+}
+
+test "level up: skills of Sadie, Jenny and Ben bring more" {
+    let g = levels_game(.Sadie, .Jenny, .Ben)
+    for i in 0..3u64 { grant(mut g, .Ability, 1, i) }
+    g.ability(0, 0.0, 0.0)
+    assert g.units.len() == 3 + 8
+    g.ability(1, 80.0, 64.0)
+    assert g.shots.len() == 13
+    g.ability(2, 64.0, 75.0)
+    assert g.buildings.count { b => b.kind == .Sentry } == 4
+}
+
+test "level up: skills of Dana and Megan reach farther" {
+    let g = levels_game(.Dana, .Megan, .Jake)
+    for i in 0..2u64 { grant(mut g, .Ability, 1, i) }
+    let x = g.units[0].x
+    let y = g.units[0].y
+    g.add_zombie(.Krampus, x + 8.0, y, .Walking)
+    let full = g.zombies[0].hp
+    g.ability(0, 0.0, 0.0)
+    assert close_to(full - g.zombies[0].hp, 130.0 * 1.3)
+    g.units[0].hp = 1.0
+    g.units[0].x = g.units[1].x + 16.0
+    g.ability(1, 0.0, 0.0)
+    assert g.units[0].hp == g.units[0].full
+}
+
+test "level up: the page can read the bar, both rows and the words" {
+    let s = Stage.new(3)
+    s.start(4, crew_of([.Dana, .Ben]), 1)
+    s.game.xp = 5.0
+    let calm = s.stats()
+    assert calm.len() == 53
+    assert calm[37] == 1.0 && calm[38] == 5.0 && calm[39] == s.game.next_level() && calm[40] == -1.0 && calm[48] == -1.0
+    s.game.xp = s.game.next_level()
+    s.game.check_level()
+    s.game.deal_cards()
+    let now = s.stats()
+    assert now[0] == 5.0 && now[37] == 2.0
+    for i in 0..3u64 {
+        assert now[40 + i] == cards(s.game, 1, false)[i].number().to_f32()
+        assert now[48 + i] == cards(s.game, 1, true)[i].number().to_f32()
+    }
+    s.game.learn(.Ability, 1)
+    assert s.text(8, Upgrade.Ability.index()) == "Ship It\tOne more sentry gun.\t1\t3\t2\t1"
+    assert s.text(8, 0).ends_with("\t0\t6\t2\t0")
+}

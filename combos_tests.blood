@@ -1,0 +1,126 @@
+namespace mediajel_christmas
+
+priv fn use_ability(mut g: Game, x: f32 = 45.0, y: f32 = 40.0) { assert g.ability(0, x, y) is .None }
+
+/// The game after the hero's ability, with the combo and without.
+priv fn both_ways(c: Combo) -> (Game, Game) {
+    let cast = c.cast()
+    let on = quiet_company(cast.hero, cast.mates)
+    let off = quiet_company(cast.hero, [])
+    use_ability(mut on)
+    use_ability(mut off)
+    (on, off)
+}
+
+test "all hands on deck: five seconds longer, and no ammunition used" {
+    let (on, off) = both_ways(.OnDeck)
+    assert on.rally == off.rally + 5.0
+    for helped in [true, false] {
+        let field = if helped { on.clone() } else { off.clone() }
+        let _ = field.raise(.GunNest, 45, 40)
+        let _ = guns_target(mut field, 49.0, 40.0)
+        let ammo = field.ammo
+        guns_run(mut field, 2.0)
+        assert (field.ammo < ammo) != helped
+    }
+}
+
+test "full bench: four more, and all of them stay until dawn" {
+    let (on, off) = both_ways(.FullBench)
+    assert backups(on) == backups(off) + 4
+    for u in on.units { if u.role == .Backup { assert close_to(u.left, DAY_LEN + DAWN_WAITS - on.time) } }
+}
+
+test "zero downtime: fifteen seconds without need for power" {
+    let (on, off) = both_ways(.ZeroDowntime)
+    let _ = on.raise(.TeslaTree, 40, 44)
+    let _ = off.raise(.TeslaTree, 40, 44)
+    for b in mut on.buildings { if b.kind == .Hq { b.up = false } }
+    assert on.supply() == 0.0 && on.power_share() == 1.0
+    people_run(mut on, 15.1)
+    assert on.power_share() == 0.0
+    assert off.boosts.uptime == 0.0
+}
+
+test "chain reaction: the burst jumps on through twenty more" {
+    let struck: Vec<u64> = []
+    for helped in [true, false] {
+        let g = quiet_company(.Dana, if helped { [.JC, .Verdel] } else { [] })
+        for k in 0..30u64 { let _ = guns_target(mut g, 42.0 + 1.5 * k.to_f32(), 40.0) }
+        use_ability(mut g)
+        struck.push(hurt_ones(g).count({ h => h }))
+    }
+    assert struck[0] == struck[1] + 20
+}
+
+test "full flight: three more shells, and wider blasts" {
+    let (on, off) = both_ways(.FullFlight)
+    assert on.shots.len() == off.shots.len() + 3
+    assert on.shots[0].splash > off.shots[0].splash * 1.2
+}
+
+test "upfronts: media blitz has both strikes ready ten seconds sooner" {
+    let g = quiet_company(.Jenny, [.Nerisa, .Royce])
+    g.bomb_rest = 8.0
+    g.sleigh_rest = 60.0
+    use_ability(mut g)
+    assert g.bomb_rest == 0.0 && g.sleigh_rest == 50.0
+}
+
+test "showstopper: the flare blows up when it burns out" {
+    let harm: Vec<f32> = []
+    for helped in [true, false] {
+        let g = quiet_company(.Cortney, if helped { [.Cleo] } else { [] })
+        let i = guns_target(mut g, 47.0, 40.0)
+        use_ability(mut g)
+        hold_out(mut g, 7.9)
+        assert guns_harm(g, i) == 0.0
+        hold_out(mut g, 0.3)
+        harm.push(guns_harm(g, i))
+    }
+    assert harm[0] > 200.0 && harm[1] == 0.0
+}
+
+test "viral loop: what's near the flare takes half as much again" {
+    for (helped, harm) in [(true, 150.0f32), (false, 100.0)] {
+        let g = quiet_company(.Cortney, if helped { [.Lal, .Kai] } else { [] })
+        let i = guns_target(mut g, 47.0, 40.0)
+        use_ability(mut g)
+        hold_out(mut g, 1.0)
+        g.wound(i, 100.0)
+        assert guns_harm(g, i) == harm
+    }
+}
+
+test "full coverage: two guards at headquarters until dawn" {
+    let (on, off) = both_ways(.FullCoverage)
+    assert on.units.len() == off.units.len() + 3
+    for u in on.units { if u.role == .Backup { assert people_gap(u, HQ_MID, HQ_MID) < 8.0 && close_to(u.left, DAY_LEN + DAWN_WAITS - on.time) } }
+}
+
+test "white glove: nothing hurts the buildings within reach for six seconds" {
+    let g = quiet_company(.Megan, [.Dorothy, .Robert])
+    let near = g.raise(.Wall, 45, 40)
+    let far = g.raise(.Wall, 60, 40)
+    use_ability(mut g)
+    let full = g.buildings[near].hp
+    for i in [near, far] { g.damage_building(i, 10.0) }
+    assert g.buildings[near].hp == full && g.buildings[far].hp == full - 10.0
+    hold_out(mut g, 6.1)
+    g.damage_building(near, 10.0)
+    assert g.buildings[near].hp < full
+}
+
+test "release train: sentry guns until dawn" {
+    let (on, off) = both_ways(.ReleaseTrain)
+    for b in on.buildings { if b.kind == .Sentry { assert close_to(b.left, DAY_LEN + DAWN_WAITS - on.time) } }
+    for b in off.buildings { if b.kind == .Sentry { assert b.left == 40.0 } }
+}
+
+test "enterprise plan: eight seconds longer, and gun nests hit harder meanwhile" {
+    let (on, off) = both_ways(.EnterprisePlan)
+    assert on.bounty == off.bounty + 8.0
+    let done = on.clone()
+    done.bounty = 0.0
+    assert close_to(output_of(on, .GunNest) / output_of(done, .GunNest), 1.25)
+}

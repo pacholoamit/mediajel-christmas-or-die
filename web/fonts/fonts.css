@@ -1,0 +1,4 @@
+/* Stick No Bills (Mooniak), Sofia Sans Condensed and Extra Condensed (Lettersoup): SIL Open Font License 1.1. */
+@font-face { font-family: "Stick No Bills"; font-weight: 800; font-display: block; src: url("data:font/woff2;base64,{{FONT:stick-no-bills.woff2}}") format("woff2"); }
+@font-face { font-family: "Sofia Sans Condensed"; font-weight: 500 800; font-display: block; src: url("data:font/woff2;base64,{{FONT:sofia-sans-condensed.woff2}}") format("woff2"); }
+@font-face { font-family: "Sofia Sans Extra Condensed"; font-weight: 500 800; font-display: block; src: url("data:font/woff2;base64,{{FONT:sofia-sans-extra-condensed.woff2}}") format("woff2"); }

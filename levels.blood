@@ -1,0 +1,198 @@
+/// Experience, levels, and the upgrades: some for the town, some for a player's own hero.
+namespace mediajel_christmas
+
+@derive(Copy, Eq, Hash)
+pub enum Upgrade {
+    // For the town. Everybody's picks add up.
+    Firepower, Overclock, LongSight, Payroll, ThickSteel, Munitions, BigBangs, LooseChange, LiveWire, ExplosiveRounds,
+    FastHands, SpareParts,
+    // For the hero of whoever picks it.
+    Weapon, Ability, Tough, Boots, Focus, SecondWind, Leader, Collector, CrewChief,
+}
+
+const TOWN_COUNT: u64 = 12
+const UPGRADES: [Upgrade; 21] = [
+    .Firepower, .Overclock, .LongSight, .Payroll, .ThickSteel, .Munitions, .BigBangs, .LooseChange, .LiveWire, .ExplosiveRounds,
+    .FastHands, .SpareParts,
+    .Weapon, .Ability, .Tough, .Boots, .Focus, .SecondWind, .Leader, .Collector, .CrewChief,
+]
+pub const UPGRADE_COUNT: u64 = 21
+
+/// How far around a hero Leader and Collector work.
+const HERO_REACH: f32 = 10.0
+/// What a rank is worth once an upgrade is full.
+const SMALL_RANK: f32 = 0.25
+
+pub fn upgrade_at(i: u64) -> Upgrade { UPGRADES[i] }
+
+pub fn Upgrade.index(u: Upgrade) -> u64 {
+    match u {
+        .Firepower => 0,
+        .Overclock => 1,
+        .LongSight => 2,
+        .Payroll => 3,
+        .ThickSteel => 4,
+        .Munitions => 5,
+        .BigBangs => 6,
+        .LooseChange => 7,
+        .LiveWire => 8,
+        .ExplosiveRounds => 9,
+        .FastHands => 10,
+        .SpareParts => 11,
+        .Weapon => 12,
+        .Ability => 13,
+        .Tough => 14,
+        .Boots => 15,
+        .Focus => 16,
+        .SecondWind => 17,
+        .Leader => 18,
+        .Collector => 19,
+        .CrewChief => 20,
+    }
+}
+
+/// Whether it's for one hero rather than for the town.
+pub fn Upgrade.is_own(u: Upgrade) -> bool { u.index() >= TOWN_COUNT }
+
+/// Full ranks there are of it. For the town, more players pick more often, so there have to be more.
+pub fn Game.most(g: Game, u: Upgrade) -> u64 {
+    match u {
+        .SpareParts | .Ability | .Boots | .SecondWind => 3,
+        _ => if u.is_own() { 5 } else { 5 + EXTRA_RANKS * g.others() },
+    }
+}
+
+/// Whether it goes on in small ranks once it's full.
+pub fn Upgrade.is_endless(u: Upgrade) -> bool {
+    match u {
+        .Firepower | .Overclock | .Payroll | .ThickSteel | .Munitions | .LooseChange | .LiveWire | .FastHands => true,
+        .Weapon | .Tough | .Focus | .Leader | .Collector => true,
+        _ => false,
+    }
+}
+
+/// How often it was taken: for the town by anybody, for a hero by their player.
+pub fn Game.times_taken(g: Game, u: Upgrade, player: u64 = 0) -> u64 {
+    if !u.is_own() { return times_in(g.ranks, u) }
+    if player < g.players.len() { times_in(g.players[player].ranks, u) } else { 0 }
+}
+
+priv fn times_in(ranks: Vec<u64>, u: Upgrade) -> u64 { if ranks.is_empty() { 0 } else { ranks[u.index()] } }
+
+/// What all the ranks taken are worth, small ones included.
+pub fn Game.rank(g: Game, u: Upgrade, player: u64 = 0) -> f32 {
+    let taken = g.times_taken(u, player)
+    let whole = std.num.min(taken, g.most(u))
+    whole.to_f32() + SMALL_RANK * (taken - whole).to_f32()
+}
+
+// ---- Learning ----
+
+/// Experience from this level to the next: two or three levels a night. More players meet a bigger swarm.
+pub fn Game.next_level(g: Game) -> f32 {
+    let level = g.level.to_f32()
+    let alone = std.f32.min(8.5 + 3.5 * level * level, 2200.0)
+    (alone * (1.0 + LEVEL_SHARE * g.others().to_f32()) * g.with(.Pacholo, 0.88)).round()
+}
+
+/// What a zombie that drops brings in. Heroes with an eye for it get more out of those that drop near them.
+pub fn Game.earn(mut g: Game, z: Zombie) {
+    let eye = g.best_near(.Collector, z.x, z.y)
+    if g.bounty > 0.0 { g.gain(3.0 + g.skill_of(.Hannah) + g.bonus(.PaidInFull, 1.0)) }
+    if g.boosts.notice > 0.0 { g.gain(NOTICE_PAY) }
+    g.gain(0.2 * g.rank(.LooseChange) + 0.1 * eye)
+    let burn = if g.rally > 0.0 { g.bonus(.TokenBurn, 1.0) } else { 0.0 }
+    if g.screen == .Playing { g.xp += z.breed.body().lesson * (1.0 + 0.15 * eye) * (1.0 + burn) }
+}
+
+/// The highest rank of an upgrade among the heroes on their feet around a point.
+pub fn Game.best_near(g: Game, u: Upgrade, x: f32, y: f32) -> f32 {
+    let best: f32 = 0.0
+    for p in g.units {
+        if !(p.role is .Lead(_)) || p.out || std.f32.hypot(p.x - x, p.y - y) > HERO_REACH { continue }
+        best = std.f32.max(best, g.rank(u, p.owner))
+    }
+    best
+}
+
+/// Goes up a level when there's enough experience for it. Each one is owed as a rank in the morning.
+pub fn Game.check_level(mut g: Game) {
+    if g.screen != .Playing { return }
+    while g.xp >= g.next_level() {
+        g.xp -= g.next_level()
+        g.level += 1
+        g.owed += 1
+        g.cues.push(.LevelUp)
+    }
+}
+
+/// Adds a rank. What already stands and walks gets its share of the new health.
+pub fn Game.learn(mut g: Game, u: Upgrade, player: u64 = 0) {
+    let steel_before = g.steel()
+    let tough_before = g.toughness(player)
+    if u.is_own() { add_rank(mut g.players[player].ranks, u) } else { add_rank(mut g.ranks, u) }
+    let steel = g.steel() / steel_before
+    let tough = g.toughness(player) / tough_before
+    if u == .ThickSteel { for b in mut g.buildings { b.hp *= steel } }
+    if u != .Tough { return }
+    let .Some(i) = g.lead_of(player) else { return }
+    g.units[i].full *= tough
+    g.units[i].hp *= tough
+}
+
+priv fn add_rank(mut ranks: Vec<u64>, u: Upgrade) {
+    if ranks.is_empty() { ranks = Vec.filled(UPGRADE_COUNT, 0) }
+    ranks[u.index()] += 1
+}
+
+// ---- What the upgrades do ----
+
+/// How much harder guns hit.
+pub fn Game.punch(g: Game) -> f32 { (1.0 + 0.35 * g.gift_share(.HotLoads)) * (1.0 + 0.12 * g.rank(.Firepower)) }
+
+/// Health of buildings, next to their plan.
+pub fn Game.steel(g: Game) -> f32 { 1.0 + 0.15 * g.rank(.ThickSteel) }
+
+/// Health of a player's hero.
+pub fn Game.toughness(g: Game, player: u64) -> f32 { (1.0 + 0.25 * g.rank(.Tough, player)) * (if player < g.players.len() && g.players[player].hero == .Krampus { 1.6 } else { 1.0 }) }
+
+/// How far this hero's ability has come.
+pub fn Game.skill_of(g: Game, hero: Hero) -> f32 {
+    for i in 0..g.players.len() { if g.players[i].hero == hero { return g.rank(.Ability, i) } }
+    0.0
+}
+
+/// Seconds between two uses of a player's ability.
+pub fn Game.ability_rest(g: Game, player: u64) -> f32 { g.players[player].hero.rest() * g.with(.Dorothy, 0.85) / (1.0 + 0.1 * g.rank(.Focus, player)) }
+
+/// Seconds until a knocked out hero gets up by themselves, if they do.
+pub fn Game.second_wind(g: Game, player: u64) -> Option<f32> {
+    let ranks = g.rank(.SecondWind, player)
+    if ranks > 0.0 { .Some(60.0 - 15.0 * ranks) } else { .None }
+}
+
+/// How fast buildings mend, and how soon they start.
+pub fn Game.mending(g: Game) -> f32 { 1.0 + 0.4 * g.rank(.FastHands) }
+
+/// The share of its price a fallen building gives back.
+pub fn Game.salvage(g: Game) -> f32 { 0.15 * g.rank(.SpareParts) }
+
+/// Now and then a wall hits back at whoever bites it.
+pub fn Game.shock(mut g: Game, wall: u64, zombie: u64) {
+    let ranks = g.rank(.LiveWire)
+    if ranks == 0.0 || !town_is_wall(g.buildings[wall].kind) || g.random() > STEP { return }
+    g.by(.LiveWire)
+    g.wound(zombie, 12.0 * ranks, .Shock)
+    let b = g.buildings[wall]
+    g.effects.push(Effect { kind: .Zap, x: b.mid_x(), y: b.mid_y(), z: 1.0, x2: g.zombies[zombie].x, y2: g.zombies[zombie].y, life: 0.18 })
+}
+
+/// Some bullets blow up where they hit.
+pub fn Game.burst(mut g: Game, x: f32, y: f32, damage: f32) {
+    let ranks = g.rank(.ExplosiveRounds)
+    if ranks <= 0.0 || g.random() >= 0.04 * ranks { return }
+    let hand = g.report.hand
+    g.by(.Explosive, hand.player)
+    g.blast(x, y, 1.4, damage * 2.0)
+    g.report.hand = hand
+}

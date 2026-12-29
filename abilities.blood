@@ -1,0 +1,168 @@
+/// What each hero can do now and then: nine abilities, one for each.
+namespace mediajel_christmas
+
+const RALLY_TIME: f32 = 10.0
+const BACKUP_COUNT: u64 = 6
+/// Extra shells and bodies that combos bring, and seconds they add.
+const BENCH_COUNT: u64 = 4
+const FLIGHT_SHELLS: u64 = 3
+const FLIGHT_WIDER: f32 = 1.3
+const UPTIME: f32 = 15.0
+const CHAIN_LINKS: u64 = 20
+const VIRAL_REACH: f32 = 7.0
+const GLOVE_TIME: f32 = 6.0
+const HOTFIX_REACH: f32 = 7.0
+const HOTFIX_DAMAGE: f32 = 130.0
+const HOTFIX_STUN: f32 = 3.0
+const BLITZ_SHELLS: u64 = 9
+const BLITZ_REACH: f32 = 6.0
+const BLITZ_TIME: f32 = 3.0
+const FLARE_REACH: f32 = 22.0
+const FLARE_TIME: f32 = 8.0
+const RETENTION_REACH: f32 = 14.0
+const SENTRY_COUNT: u64 = 3
+const BOUNTY_TIME: f32 = 15.0
+
+/// Uses the ability of the hero this player leads.
+pub fn Game.ability(mut g: Game, player: u64, x: f32, y: f32) -> Option<Refusal> {
+    if g.screen != .Playing { return .Some(.NotPlaying) }
+    let .Some(i) = g.lead_of(player) else { return .Some(.NobodyThere) }
+    let u = g.units[i]
+    let .Lead(hero) = u.role else { return .Some(.NobodyThere) }
+    if u.out { return .Some(.NobodyThere) }
+    if u.rest > 0.0 { return .Some(.NotReady) }
+    if hero.aims() && !on_map(x, y) { return .Some(.OffMap) }
+    g.by(.Ability, player)
+    // Whoever turned in the last step isn't sorted in yet.
+    g.sort_herd()
+    match hero {
+        .Jake => {
+            g.rally = RALLY_TIME + 4.0 * g.skill_of(.Jake) + g.bonus(.OnDeck, 5.0)
+            g.effects.push(Effect { kind: .Rally, x: u.x, y: u.y, size: 12.0, life: 1.2 })
+        }
+        .Sadie => {
+            let full = g.has_combo(.FullBench)
+            let count = BACKUP_COUNT + 2 * g.skill_of(.Sadie).to_u64() + (if full { BENCH_COUNT } else { 0 })
+            g.call_backup(u.x, u.y, player, count, if full { g.until_dawn() } else { BACKUP_TIME })
+        }
+        .Dana => {
+            g.hotfix(u.x, u.y)
+            if g.has_combo(.ZeroDowntime) { g.boosts.uptime = UPTIME }
+        }
+        .Jenny => {
+            g.media_blitz(x, y)
+            g.hurry_strikes(g.bonus(.Upfronts, 10.0))
+        }
+        .Cortney => {
+            let burn = FLARE_TIME + 3.0 * g.skill_of(.Cortney)
+            g.lures.push(Lure { x, y, reach: FLARE_REACH, left: burn })
+            g.effects.push(Effect { kind: .Flare, x, y, size: 2.0, life: burn })
+            if g.has_combo(.Showstopper) { g.boosts.fuses.push(Fuse { x, y, left: burn, player }) }
+            if g.has_combo(.ViralLoop) { g.start_patch(.Mark, x, y, VIRAL_REACH, burn) }
+        }
+        .Megan => {
+            g.retain_all(u.x, u.y)
+            if g.has_combo(.FullCoverage) { g.call_backup(HQ_MID, HQ_MID + 3.0, player, 2, g.until_dawn()) }
+        }
+        .Ben => {
+            let life = if g.has_combo(.ReleaseTrain) { g.until_dawn() } else { SENTRY_LIFE }
+            if !g.ship_sentries(x, y, SENTRY_COUNT + g.skill_of(.Ben).to_u64(), life) { return .Some(.Blocked) }
+        }
+        .Hannah => {
+            g.bounty = BOUNTY_TIME + g.bonus(.EnterprisePlan, 8.0)
+            g.effects.push(Effect { kind: .Cash, x: u.x, y: u.y, size: 1.5, life: 1.2 })
+            g.cues.push(.Cash)
+        }
+        _ => g.newer_ability(player, hero, u, x, y),
+    }
+    g.units[i].rest = g.ability_rest(player)
+    g.cues.push(.Ability)
+    .None
+}
+
+/// Seconds until the next dawn.
+pub fn Game.until_dawn(g: Game) -> f32 { std.f32.max(DAY_LEN + DAWN_WAITS - g.time - g.foes.late, 1.0) }
+
+/// Armed colleagues around a spot who stay for a while.
+pub fn Game.call_backup(mut g: Game, x: f32, y: f32, player: u64, count: u64, stay: f32) {
+    for spot in spots_near(g, x, y, count, true) {
+        g.add_unit(.Backup, spot.0, spot.1, player)
+        g.units[g.units.len() - 1].left = stay
+        g.effects.push(Effect { kind: .Dust, x: spot.0, y: spot.1, size: 0.7 })
+    }
+}
+
+priv fn Game.hotfix(mut g: Game, x: f32, y: f32) {
+    let ranks = g.skill_of(.Dana)
+    let reach = HOTFIX_REACH + 1.5 * ranks
+    let near = herd_near(g, x, y, reach)
+    g.freeze(x, y, reach, HOTFIX_STUN, 0.0)
+    for k in 0..near.len() {
+        let z = g.zombies[near[k]]
+        g.wound(near[k], HOTFIX_DAMAGE * (1.0 + 0.3 * ranks), .Shock)
+        if k < 10 { g.effects.push(Effect { kind: .Zap, x, y, z: 1.0, x2: z.x, y2: z.y, life: 0.35 }) }
+    }
+    if g.has_combo(.ChainReaction) { g.chain_on(x, y, reach, near) }
+    g.effects.push(Effect { kind: .Pulse, x, y, size: reach, life: 0.7 })
+    g.shake = std.f32.max(g.shake, 0.5)
+    g.cues.push(.Zap)
+}
+
+/// The burst goes on from the first one outside of it.
+priv fn Game.chain_on(mut g: Game, x: f32, y: f32, reach: f32, near: Vec<u64>) {
+    let .Some(first) = g.nearest_zombie(x, y, reach, reach + 5.0) else { return }
+    let _ = g.zap(x, y, 1.0, first, HOTFIX_DAMAGE, CHAIN_LINKS, near)
+}
+
+/// Shells from the roof of headquarters, a third of a second apart.
+priv fn Game.media_blitz(mut g: Game, x: f32, y: f32) {
+    let full = g.has_combo(.FullFlight)
+    let shells = BLITZ_SHELLS + 4 * g.skill_of(.Jenny).to_u64() + (if full { FLIGHT_SHELLS } else { 0 })
+    for k in 0..shells {
+        let (s, c) = std.f32.sin_cos(g.random() * std.f32.TAU)
+        let far = BLITZ_REACH * 0.98 * std.f32.sqrt(g.random())
+        g.launch_shell(HQ_MID, HQ_MID, x + c * far, y + s * far, BLITZ_TIME * k.to_f32() / shells.to_f32(), if full { FLIGHT_WIDER } else { 1.0 })
+    }
+}
+
+priv fn Game.retain_all(mut g: Game, x: f32, y: f32) {
+    let reach = RETENTION_REACH + 4.0 * g.skill_of(.Megan)
+    g.effects.push(Effect { kind: .Mend, x, y, size: reach, life: 1.4 })
+    if g.has_combo(.WhiteGlove) { g.start_patch(.Shield, x, y, reach, GLOVE_TIME) }
+    for i in 0..g.buildings.len() {
+        let b = g.buildings[i]
+        let full = g.full_health(b.kind)
+        if !b.up || b.hp >= full || std.f32.hypot(b.mid_x() - x, b.mid_y() - y) > reach { continue }
+        g.buildings[i].hp = std.f32.min(full, b.hp + full * 0.5)
+        g.effects.push(Effect { kind: .Mend, x: b.mid_x(), y: b.mid_y(), size: b.kind.plan().size.to_f32(), life: 0.9 })
+    }
+    for u in mut g.units { if std.f32.hypot(u.x - x, u.y - y) <= reach { stand_up(mut u) } }
+}
+
+/// Puts sentries on free cells around a spot. Answers whether there was room for any.
+pub fn Game.ship_sentries(mut g: Game, x: f32, y: f32, count: u64, life: f32) -> bool {
+    let placed: u64 = 0
+    for k in 0..40u64 {
+        let (s, c) = std.f32.sin_cos(k.to_f32() * GOLDEN)
+        let far = 0.9 * std.f32.sqrt(k.to_f32() + 1.0)
+        let sx = x + c * far
+        let sy = y + s * far
+        if placed == count { break }
+        if !g.sentry_fits(sx, sy) { continue }
+        let k = g.raise(.Sentry, sx.to_u64(), sy.to_u64())
+        g.buildings[k].left = life
+        g.effects.push(Effect { kind: .Dust, x: sx, y: sy, size: 1.0 })
+        placed += 1
+    }
+    if placed > 0 { g.cues.push(.Place) }
+    placed > 0
+}
+
+priv fn Game.sentry_fits(g: Game, x: f32, y: f32) -> bool {
+    if !on_map(x, y) { return false }
+    let c = cell_at(x, y)
+    if g.sites[c] != 0 || !(g.ground[c] == .Snow || g.ground[c] == .Road) { return false }
+    for u in g.units { if cell_at(u.x, u.y) == c { return false } }
+    for z in g.zombies { if z.hp > 0.0 && cell_at(z.x, z.y) == c { return false } }
+    true
+}

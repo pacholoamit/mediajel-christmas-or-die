@@ -1,0 +1,221 @@
+/// Who comes in the night: every kind of zombie, what it's like, and what each one carries along.
+namespace mediajel_christmas
+
+@derive(Copy, Eq, Hash)
+pub enum Breed {
+    Shambler, Runner, Brute, Krampus,
+    /// Somebody who was in a house when it fell.
+    Turned,
+    /// Bursts when it drops.
+    Bloater,
+    /// Spits over walls.
+    Spitter,
+    /// Its shriek hurries the others along.
+    Caroler,
+    /// Carries a shield in front.
+    RiotSanta,
+    /// A dead reindeer that runs at walls.
+    Ram,
+    /// Goes under walls.
+    Tunneler,
+    /// Gets the dead up again.
+    GraveElf,
+    Butcher,
+    /// One of eight in harness.
+    Reindeer,
+    Colossus, ChoirQueen,
+}
+
+pub const BREED_COUNT: u64 = 16
+
+/// All breeds, in the order of their numbers.
+priv const BREEDS: [Breed; 16] = [
+    .Shambler, .Runner, .Brute, .Krampus, .Turned, .Bloater, .Spitter, .Caroler, .RiotSanta, .Ram, .Tunneler, .GraveElf, .Butcher,
+    .Reindeer, .Colossus, .ChoirQueen,
+]
+
+pub fn breed_at(i: u64) -> Breed { BREEDS[i] }
+
+pub fn Breed.index(b: Breed) -> u64 {
+    match b {
+        .Shambler => 0,
+        .Runner => 1,
+        .Brute => 2,
+        .Krampus => 3,
+        .Turned => 4,
+        .Bloater => 5,
+        .Spitter => 6,
+        .Caroler => 7,
+        .RiotSanta => 8,
+        .Ram => 9,
+        .Tunneler => 10,
+        .GraveElf => 11,
+        .Butcher => 12,
+        .Reindeer => 13,
+        .Colossus => 14,
+        .ChoirQueen => 15,
+    }
+}
+
+pub fn Breed.is_boss(b: Breed) -> bool { b == .Krampus || b == .Butcher || b == .Reindeer || b == .Colossus || b == .ChoirQueen }
+
+/// Whether it does more than walk and bite while it's alive.
+pub fn Breed.has_trick(b: Breed) -> bool { b.index() > Breed.index(.Bloater) || b == .Krampus }
+
+@derive(Copy)
+pub struct Body {
+    pub health: f32
+    pub speed: f32
+    /// Damage per second to whatever it's biting.
+    pub bite: f32
+    pub radius: f32
+    /// Experience for whoever stops it.
+    pub lesson: f32 = 1.0
+}
+
+pub fn Breed.body(b: Breed) -> Body {
+    match b {
+        .Shambler => Body { health: 42.0, speed: 1.5, bite: 9.0, radius: 0.32 },
+        .Runner => Body { health: 28.0, speed: 3.3, bite: 7.0, radius: 0.3 },
+        .Brute => Body { health: 520.0, speed: 1.15, bite: 45.0, radius: 0.6, lesson: 8.0 },
+        .Krampus => Body { health: 10000.0, speed: 0.95, bite: 160.0, radius: 1.3, lesson: 60.0 },
+        .Turned => Body { health: 50.0, speed: 1.9, bite: 9.0, radius: 0.32 },
+        .Bloater => Body { health: 170.0, speed: 0.9, bite: 12.0, radius: 0.55, lesson: 3.0 },
+        .Spitter => Body { health: 55.0, speed: 1.35, bite: 6.0, radius: 0.32, lesson: 2.0 },
+        .Caroler => Body { health: 90.0, speed: 1.4, bite: 5.0, radius: 0.32, lesson: 3.0 },
+        .RiotSanta => Body { health: 240.0, speed: 1.05, bite: 16.0, radius: 0.42, lesson: 4.0 },
+        .Ram => Body { health: 190.0, speed: 1.6, bite: 14.0, radius: 0.5, lesson: 4.0 },
+        .Tunneler => Body { health: 110.0, speed: 1.3, bite: 14.0, radius: 0.34, lesson: 3.0 },
+        .GraveElf => Body { health: 100.0, speed: 1.3, bite: 6.0, radius: 0.28, lesson: 5.0 },
+        .Butcher => Body { health: 7000.0, speed: 1.25, bite: 130.0, radius: 1.0, lesson: 60.0 },
+        .Reindeer => Body { health: 1500.0, speed: 9.0, bite: 90.0, radius: 0.7, lesson: 10.0 },
+        .Colossus => Body { health: 9000.0, speed: 0.7, bite: 260.0, radius: 1.7, lesson: 60.0 },
+        .ChoirQueen => Body { health: 11000.0, speed: 0.95, bite: 40.0, radius: 0.8, lesson: 60.0 },
+    }
+}
+
+@derive(Copy, Eq, Hash)
+pub enum Mood {
+    /// Standing about, until the town or a noise comes close.
+    Asleep,
+    Walking,
+    Biting,
+}
+
+/// What one of the special kinds is busy with. Everyone else does nothing special.
+@derive(Copy, Eq, Hash)
+pub enum Act {
+    Nothing,
+    /// Standing still for its trick.
+    Busy,
+    /// Running at something, straight ahead.
+    Charging,
+    /// Under the ground, where nothing reaches it.
+    Under,
+    /// In the air, over a wall.
+    Leaping,
+    /// Beside the Choir Queen.
+    Guarding,
+    /// Its trick is used up.
+    Spent,
+}
+
+@derive(Copy, Hash)
+pub struct Zombie {
+    pub breed: Breed
+    pub x: f32
+    pub y: f32
+    pub hp: f32
+    /// Its health when whole.
+    pub full: f32 = 1.0
+    /// How far it moved in the last step, for smooth drawing.
+    pub dx: f32 = 0.0
+    pub dy: f32 = 0.0
+    pub heading: f32 = 0.0
+    pub mood: Mood = .Walking
+    /// Seconds left at half speed, and seconds left standing still.
+    pub cold: f32 = 0.0
+    pub stun: f32 = 0.0
+    /// Seconds left of a Caroler's hurry.
+    pub rage: f32 = 0.0
+    /// Seconds of hit flash left.
+    pub hurt: f32 = 0.0
+    /// Seconds left on fire, and what that takes from it per second.
+    pub fire: f32 = 0.0
+    pub burn: f32 = 0.0
+    /// The player who lit it.
+    pub lit: u64 = 99
+    /// Seconds left of being marked: until then it takes more from everything.
+    pub mark: f32 = 0.0
+    /// 0 to 1, fixed for life. Varies looks, speed and stride.
+    pub luck: f32 = 0.0
+    /// The special kinds: what they're at, seconds until the next thing, and where to.
+    pub act: Act = .Nothing
+    pub clock: f32 = 0.0
+    pub to_x: f32 = 0.0
+    pub to_y: f32 = 0.0
+    /// What's left of the Colossus's armour.
+    pub ice: f32 = 0.0
+    /// The person the Butcher has on his hook, 0 for nobody.
+    pub grip: u32 = 0
+}
+
+/// A body on the snow. Drawn falling, then lying, then gone.
+@derive(Copy, Hash)
+pub struct Corpse {
+    pub breed: Breed
+    pub x: f32
+    pub y: f32
+    pub heading: f32
+    pub luck: f32
+    pub age: f32 = 0.0
+}
+
+/// Something that pulls the swarm off its path.
+@derive(Copy, Hash)
+pub struct Lure {
+    pub x: f32
+    pub y: f32
+    pub reach: f32
+    pub left: f32
+}
+
+/// Zombies still to walk on tonight. `at` is when they should be at the edge of town, and once they've mustered, when they
+/// set out, from where, and how lucky they are.
+@derive(Copy, Hash)
+pub struct Arrival {
+    pub at: f32
+    pub breed: Breed
+    pub side: Side
+    pub x: f32 = -1.0
+    pub y: f32 = 0.0
+    pub luck: f32 = 0.0
+}
+
+/// What the game knows about the swarm as a whole.
+@derive(Hash)
+pub struct Foes {
+    /// Decides the sides of every night of this game.
+    pub fate: u64 = 0
+    /// Kinds that have come so far, and bosses in the valley now, one bit for each.
+    pub met: u64 = 0
+    pub here: u64 = 0
+    /// Health and speed of whoever comes now, next to its body, and the health of a boss next to that.
+    pub health: f32 = 1.0
+    pub pace: f32 = 1.0
+    pub rank: f32 = 1.0
+    pub team: Team = Team {}
+    /// Where the Choir Queen is, for her guard, and seconds until Krampus rings again.
+    pub queen_x: f32 = 0.0
+    pub queen_y: f32 = 0.0
+    pub bell: f32 = 0.0
+    /// Whether tonight's swarm has been given its places, how the night stands, and for how many seconds the clock has
+    /// stood still to keep it dark.
+    pub mustered: bool = false
+    pub dawn: Dawn = .Away
+    pub late: f32 = 0.0
+}
+
+/// What hurts a zombie. Most don't care, but Riot Santa's shield and the Colossus's ice do.
+@derive(Copy, Eq)
+pub enum Harm { Plain, Bullet, Blast, Frost, Shock, Fire }

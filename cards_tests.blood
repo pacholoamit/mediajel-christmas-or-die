@@ -1,0 +1,185 @@
+namespace mediajel_christmas
+
+/// A row of cards for one player: the town's or their hero's.
+priv fn cards(g: Game, player: u64, own: bool) -> Vec<Pick> { [c for c in g.players[player].options if c.is_own() == own] }
+
+priv fn ranks_of(cards: Vec<Pick>) -> Vec<Upgrade> {
+    let found: Vec<Upgrade> = []
+    for c in cards { if c is .Rank(u) { found.push(u) } }
+    found
+}
+
+priv fn gifts_of(cards: Vec<Pick>) -> Vec<Gift> {
+    let found: Vec<Gift> = []
+    for c in cards { if c is .Gift(gift) { found.push(gift) } }
+    found
+}
+
+/// Turns to the next morning, and nobody has picked yet.
+priv fn next_morning(mut g: Game) {
+    g.zombies.clear()
+    g.arrivals.clear()
+    g.time = DAY_LEN - STEP * 0.5
+    g.tick()
+    assert g.screen == .Leveling
+}
+
+test "no screen opens in the middle of a night, however much experience comes in" {
+    let g = table([.Dana, .Ben])
+    g.zombies.clear()
+    g.arrivals.clear()
+    g.time = DUSK + 1.0
+    for _ in 0..200u64 {
+        g.xp += 400.0
+        let time = g.time
+        g.tick()
+        assert g.screen == .Playing && g.time > time
+    }
+    assert g.level > 5 && g.owed == g.level - 1
+    assert g.xp < g.next_level() && g.cues.contains(.LevelUp)
+    assert taken(g) == 0
+    for p in g.players { assert p.options.is_empty() }
+}
+
+test "every morning brings one pick: two upgrades and a gift for the town, three upgrades for the hero" {
+    for seed in 0..30u64 {
+        let g = Game.new(seed)
+        g.start(crew_of([.Dana, .Ben]))
+        next_morning(mut g)
+        assert g.day == 1 && g.cues.contains(.Dawn)
+        for i in 0..2u64 {
+            assert g.players[i].options.len() == 6
+            assert ranks_of(cards(g, i, false)).len() == 2 && gifts_of(cards(g, i, false)).len() == 1
+            assert ranks_of(cards(g, i, true)).len() == 3
+            for k in 0..6u64 { for j in 0..k { assert g.players[i].options[k] != g.players[i].options[j] } }
+        }
+        // The same gift twice in a morning would be worth less the second time.
+        assert gifts_of(cards(g, 0, false)) != gifts_of(cards(g, 1, false))
+        everybody_picks(mut g)
+        assert g.screen == .Playing
+        for p in g.players { assert p.options.is_empty() }
+    }
+}
+
+test "a night without a new level still brings one rank" {
+    let g = morning([.Dana])
+    let town = ranks_of(cards(g, 0, false))[0]
+    let own = ranks_of(cards(g, 0, true))[0]
+    assert g.take_upgrade(0, own.index()) is .None
+    assert g.screen == .Leveling && cards(g, 0, true).is_empty() && cards(g, 0, false).len() == 3
+    assert g.take_upgrade(0, own.index()) == .Some(.NotReady)
+    assert g.take_upgrade(0, town.index()) is .None
+    assert g.screen == .Playing && taken(g) == 2
+}
+
+test "three levels in a night make three ranks, and the fourth is still owed the next day" {
+    let g = table([.Dana])
+    g.zombies.clear()
+    for _ in 0..3u64 {
+        g.xp = g.next_level()
+        g.tick()
+    }
+    assert g.level == 4 && g.owed == 3
+    next_morning(mut g)
+    g.players[0].options = [.Rank(.Firepower), .Rank(.Payroll), .Gift(.HotLoads), .Rank(.Weapon), .Rank(.Tough), .Rank(.Focus)]
+    g.take_upgrade(0, Upgrade.Firepower.index())
+    assert g.rank(.Firepower) == 3.0 && g.owed == 3
+    g.take_upgrade(0, Upgrade.Weapon.index())
+    assert g.rank(.Weapon) == 3.0
+    assert g.screen == .Playing && g.owed == 1
+    next_morning(mut g)
+    g.players[0].options = [.Rank(.Payroll), .Rank(.Tough)]
+    everybody_picks(mut g)
+    assert g.rank(.Payroll) == 2.0 && g.rank(.Tough) == 2.0 && g.owed == 0
+}
+
+test "a pick never goes past the full ranks, except where small ones follow" {
+    let g = table([.Dana, .Ben])
+    grant(mut g, .Ability, 2)
+    grant(mut g, .Firepower, 5)
+    grant(mut g, .LongSight, 4)
+    g.owed = 2
+    next_morning(mut g)
+    // Two ranks are left of the sights, and both players may still take them.
+    for i in 0..2u64 { g.players[i].options = [.Rank(.LongSight), .Rank(.Firepower), .Rank(.Ability)] }
+    assert g.brings(.Rank(.Ability), 0) == 1 && g.brings(.Rank(.Ability), 1) == 3
+    assert g.brings(.Rank(.LongSight), 0) == 1 && g.brings(.Rank(.Firepower), 0) == 3
+    g.take_upgrade(0, Upgrade.LongSight.index())
+    assert g.times_taken(.LongSight) == 5 && g.brings(.Rank(.LongSight), 1) == 1
+    g.take_upgrade(0, Upgrade.Ability.index())
+    assert g.times_taken(.Ability, 0) == 3
+    g.take_upgrade(1, Upgrade.Firepower.index())
+    assert g.times_taken(.Firepower) == 8 && close_to(g.rank(.Firepower), 6.5)
+    assert g.brings(.Rank(.LongSight), 0) == 1
+}
+
+test "a gift can be picked and works, and counts once whatever is owed" {
+    let g = table([.Dana])
+    g.owed = 2
+    next_morning(mut g)
+    g.players[0].options = [.Rank(.Firepower), .Rank(.Payroll), .Gift(.HotLoads), .Rank(.Tough)]
+    let punch = g.punch()
+    assert g.brings(.Gift(.HotLoads), 0) == 1
+    assert g.take_upgrade(0, UPGRADE_COUNT + Gift.HotLoads.index()) is .None
+    assert g.gifts == [.HotLoads] && close_to(g.punch() / punch, 1.35)
+    assert cards(g, 0, false).is_empty() && g.screen == .Leveling
+    g.take_upgrade(0, Upgrade.Tough.index())
+    assert g.screen == .Playing && g.rank(.Tough) == 3.0 && g.owed == 0
+}
+
+test "a gift that's been taken isn't offered again, until too few are left" {
+    for seed in 0..20u64 {
+        let g = new_game(seed)
+        for i in 0..8u64 { if gift_at(i) != .YearEndBonus { g.gifts.push(gift_at(i)) } }
+        next_morning(mut g)
+        for i in 0..3u64 { for gift in gifts_of(cards(g, i, false)) { assert !g.gifts.contains(gift) } }
+    }
+    let g = new_game(3)
+    for i in 0..GIFT_COUNT { g.gifts.push(gift_at(i)) }
+    next_morning(mut g)
+    for i in 0..3u64 { assert gifts_of(cards(g, i, false)).len() == 1 }
+}
+
+test "two players each pick for themselves, gifts too" {
+    let g = morning([.Dana, .Ben])
+    let first = gifts_of(cards(g, 0, false))[0]
+    let second = gifts_of(cards(g, 1, false))[0]
+    let danas = ranks_of(cards(g, 0, true))[0]
+    assert g.take_upgrade(0, UPGRADE_COUNT + second.index()) == .Some(.NotReady)
+    assert g.take_upgrade(0, UPGRADE_COUNT + first.index()) is .None
+    assert cards(g, 1, false).len() == 3 && !g.has_picked(0)
+    assert g.take_upgrade(1, UPGRADE_COUNT + second.index()) is .None
+    assert g.gifts == [first, second]
+    assert g.take_upgrade(0, danas.index()) is .None
+    assert g.has_picked(0) && g.screen == .Leveling && g.times_taken(danas, 0) == 1 && g.times_taken(danas, 1) == 0
+    picks(mut g, 1)
+    assert g.screen == .Playing
+}
+
+test "every card has a number of its own, and nothing else has one" {
+    for i in 0..UPGRADE_COUNT + GIFT_COUNT {
+        assert card_at(i) is .Some(_) && (card_at(i) ?? .Gift(.HotLoads)).number() == i
+    }
+    for i in [UPGRADE_COUNT + GIFT_COUNT, 4000000000] { assert card_at(i) is .None }
+}
+
+test "the page sees the cards, their words, the ranks they bring and what's owed" {
+    let s = Stage.new(3)
+    s.start(4, crew_of([.Dana, .Ben]), 1)
+    s.game.owed = 1
+    assert s.stats().len() == 53 && s.stats()[51] == 1.0 && s.stats()[42] == -1.0
+    next_morning(mut s.game)
+    s.game.players[1].options = [.Rank(.Firepower), .Rank(.Payroll), .Gift(.BunkBeds), .Rank(.Weapon), .Rank(.Tough), .Rank(.Focus)]
+    let now = s.stats()
+    assert now[0] == 5.0 && now[40] == 0.0 && now[41] == 3.0 && now[42] == 28.0
+    assert now[48] == 12.0 && now[49] == 14.0 && now[50] == 16.0
+    // Nothing moves up into the places of the old offers and votes.
+    for i in 29..32u64 { assert now[i] == -1.0 }
+    for i in 44..47u64 { assert now[i] == 0.0 }
+    assert s.text(8, 0) == "Firepower\tEvery gun does 12% more damage.\t0\t6\t2\t0"
+    assert s.text(8, 12).ends_with("\t0\t5\t2\t1")
+    assert s.text(8, 28) == "Bunk beds\tTwo more people in every bunkhouse.\t0\t0\t1\t0"
+    s.game.gifts.push(.BunkBeds)
+    assert s.text(8, 28).ends_with("\t1\t0\t1\t0")
+    assert s.text(8, 33) == "" && s.text(8, 4000000000) == ""
+}

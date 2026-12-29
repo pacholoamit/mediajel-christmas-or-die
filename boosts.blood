@@ -1,0 +1,239 @@
+/// What skills and abilities leave running for a while: faster guns, drones, mines, and spots where something goes on.
+namespace mediajel_christmas
+
+const NOTICE_PAY: f32 = 2.0
+const RELOAD_RATE: f32 = 1.4
+const PAGE_REACH: f32 = 1.25
+const ROADBLOCK_RATE: f32 = 1.3
+const OVERTIME_RATE: f32 = 1.4
+/// Health per second that burning ground takes, and for how long after they've left it.
+const BLAZE_HARM: f32 = 20.0
+const BLAZE_TIME: f32 = 1.0
+/// How much more somebody marked takes.
+const MARK_HARM: f32 = 1.5
+/// Cells a second that a shockwave throws somebody, and that a crowd is pulled.
+const PUSH_SPEED: f32 = 14.0
+const PULL_SPEED: f32 = 7.0
+/// Damage a second to everybody in a brawl.
+const BRAWL_HARM: f32 = 30.0
+const MINE_REACH: f32 = 0.9
+const MINE_SPLASH: f32 = 2.4
+const MINE_DAMAGE: f32 = 260.0
+const MOST_MINES: u64 = 40
+const FUSE_SPLASH: f32 = 5.0
+const FUSE_DAMAGE: f32 = 420.0
+const DRONE_COUNT: u64 = 3
+const DRONE_TIME: f32 = 20.0
+/// How far from the hero they fly, how high, and how fast around, in radians a second.
+const DRONE_FAR: f32 = 1.8
+const DRONE_HIGH: f32 = 1.7
+const DRONE_TURN: f32 = 1.6
+const DRONE_GUN: Weapon = Weapon { range: 7.0, damage: 12.0, reload: 0.4 }
+
+
+/// Most of it is seconds left.
+@derive(Hash)
+pub struct Boosts {
+    pub reload: f32 = 0.0
+    pub notice: f32 = 0.0
+    pub channels: f32 = 0.0
+    pub page: f32 = 0.0
+    pub roadblock: f32 = 0.0
+    pub overtime: f32 = 0.0
+    /// Nothing needs power meanwhile.
+    pub uptime: f32 = 0.0
+    pub drones: Vec<Drone> = []
+    pub patches: Vec<Patch> = []
+    pub mines: Vec<Mine> = []
+    pub fuses: Vec<Fuse> = []
+}
+
+/// A gun that circles a player's hero.
+@derive(Copy, Hash)
+pub struct Drone {
+    pub owner: u64
+    pub x: f32
+    pub y: f32
+    /// Its place on the circle, in radians.
+    pub turn: f32
+    pub left: f32
+    pub clock: f32 = 0.0
+}
+
+/// What goes on in one spot: a crowd is thrown back, pulled together, fights itself, is marked
+/// or set on fire, buildings can't be hurt, or guns see farther.
+@derive(Copy, Eq, Hash)
+pub enum Deed { Push, Pull, Brawl, Mark, Shield, Light, Blaze }
+
+@derive(Copy, Hash)
+pub struct Patch {
+    pub deed: Deed
+    pub x: f32
+    pub y: f32
+    pub reach: f32
+    pub left: f32
+}
+
+@derive(Copy, Hash)
+pub struct Mine {
+    pub x: f32
+    pub y: f32
+}
+
+/// Something that blows up when its time is over.
+@derive(Copy, Hash)
+pub struct Fuse {
+    pub x: f32
+    pub y: f32
+    pub left: f32
+    /// Whose it is, and how strong it is next to the usual.
+    pub player: u64
+    pub power: f32 = 1.0
+}
+
+/// Every step: time runs out for what's running, and what still runs does its work.
+pub fn Game.step_boosts(mut g: Game) {
+    g.boosts.reload = std.f32.max(0.0, g.boosts.reload - STEP)
+    g.boosts.notice = std.f32.max(0.0, g.boosts.notice - STEP)
+    g.boosts.channels = std.f32.max(0.0, g.boosts.channels - STEP)
+    g.boosts.page = std.f32.max(0.0, g.boosts.page - STEP)
+    g.boosts.uptime = std.f32.max(0.0, g.boosts.uptime - STEP)
+    g.boosts.roadblock = std.f32.max(0.0, g.boosts.roadblock - STEP)
+    g.boosts.overtime = std.f32.max(0.0, g.boosts.overtime - STEP)
+    for z in mut g.zombies { z.mark = std.f32.max(0.0, z.mark - STEP) }
+    for k in 0..g.boosts.drones.len() { g.fly_drone(k) }
+    g.boosts.drones.retain { d => d.left > 0.0 }
+    for k in 0..g.boosts.patches.len() {
+        g.boosts.patches[k].left -= STEP
+        g.work_patch(g.boosts.patches[k])
+    }
+    g.boosts.patches.retain { p => p.left > 0.0 }
+    g.step_mines()
+    g.step_fuses()
+}
+
+/// Around the hero of whoever sent for them. With Dana's Agent Swarm there are twice as many.
+pub fn Game.send_drones(mut g: Game, player: u64) {
+    let count = DRONE_COUNT + (if g.swarms(player) { DRONE_COUNT } else { 0 })
+    g.boosts.drones.retain { d => d.owner != player }
+    for k in 0..count {
+        let turn = std.f32.TAU * k.to_f32() / count.to_f32()
+        g.boosts.drones.push(Drone { owner: player, x: 0.0, y: 0.0, turn, left: DRONE_TIME, clock: DRONE_GUN.reload * k.to_f32() / count.to_f32() })
+        g.hold_drone(g.boosts.drones.len() - 1)
+    }
+}
+
+priv fn Game.swarms(g: Game, player: u64) -> bool { g.players[player].hero == .Dana && g.has_combo(.AgentSwarm) }
+
+/// Puts a drone on its place around the hero.
+priv fn Game.hold_drone(mut g: Game, k: u64) {
+    let d = g.boosts.drones[k]
+    let .Some(i) = g.lead_of(d.owner) else { return }
+    let (s, c) = std.f32.sin_cos(d.turn)
+    g.boosts.drones[k].x = g.units[i].x + c * DRONE_FAR
+    g.boosts.drones[k].y = g.units[i].y + s * DRONE_FAR
+}
+
+priv fn Game.fly_drone(mut g: Game, k: u64) {
+    g.boosts.drones[k].turn = std.f32.rem_euclid(g.boosts.drones[k].turn + DRONE_TURN * STEP, std.f32.TAU)
+    g.boosts.drones[k].left -= STEP
+    g.boosts.drones[k].clock -= STEP * g.fire_rate()
+    g.hold_drone(k)
+    let d = g.boosts.drones[k]
+    if d.clock > 0.0 { return }
+    let .Some(zombie) = g.nearest_zombie(d.x, d.y, 0.0, DRONE_GUN.range) else {
+        g.boosts.drones[k].clock = look_again(k)
+        return
+    }
+    g.by(.Skill, d.owner)
+    g.boosts.drones[k].clock = DRONE_GUN.reload + std.f32.max(d.clock, - STEP)
+    let damage = DRONE_GUN.damage * g.crew_chief(d.owner)
+    if g.swarms(d.owner) {
+        let _ = g.zap(d.x, d.y, DRONE_HIGH, zombie, damage, 3)
+    } else {
+        g.shoot_at(GunRound { x: d.x, y: d.y, z: DRONE_HIGH, barrel: 0.2, damage, loud: 7.0 }, zombie, false)
+    }
+}
+
+// ---- Spots ----
+
+priv fn Game.work_patch(mut g: Game, p: Patch) {
+    if p.deed == .Shield || p.deed == .Light { return }
+    let crowd = herd_near(g, p.x, p.y, p.reach)
+    // Nobody fights alone.
+    if p.deed == .Brawl && crowd.len() < 2 { return }
+    if p.deed == .Blaze { g.by(.Fire, g.player_of(.Ali)) } else { g.by(.Skill, g.player_with(.Mart)) }
+    for i in crowd {
+        match p.deed {
+            .Mark => g.zombies[i].mark = std.f32.max(g.zombies[i].mark, STEP * 2.0),
+            .Brawl => {
+                if !g.zombies[i].breed.is_boss() { g.zombies[i].stun = std.f32.max(g.zombies[i].stun, STEP * 3.0) }
+                g.wound(i, BRAWL_HARM * STEP)
+            }
+            .Push => g.drag(i, p.x, p.y, - PUSH_SPEED * STEP),
+            .Pull => g.drag(i, p.x, p.y, PULL_SPEED * STEP),
+            .Blaze => g.ignite(i, BLAZE_TIME, BLAZE_HARM),
+            .Shield | .Light => {}
+        }
+    }
+}
+
+/// Moves somebody towards the middle of a spot, or away from it. The big ones stand like rocks.
+pub fn Game.drag(mut g: Game, i: u64, x: f32, y: f32, by: f32) {
+    let z = g.zombies[i]
+    let radius = z.breed.body().radius
+    if radius > 0.55 || z.act == .Under || z.act == .Leaping { return }
+    let dx = x - z.x
+    let dy = y - z.y
+    let away = std.f32.max(std.f32.hypot(dx, dy), 0.01)
+    let far = if by > 0.0 { std.f32.min(by, std.f32.max(away - 1.0, 0.0)) } else { by }
+    g.shift(i, dx / away * far, dy / away * far, radius)
+    g.zombies[i].stun = std.f32.max(z.stun, STEP * 3.0)
+}
+
+/// How much more a zombie takes for being marked.
+pub fn Game.marked(g: Game, i: u64) -> f32 { if g.zombies[i].mark > 0.0 { MARK_HARM } else { 1.0 } }
+
+/// Whether nothing can hurt a building at the moment.
+pub fn Game.shielded(g: Game, b: Building) -> bool {
+    g.boosts.patches.any({ p => p.deed == .Shield && std.f32.hypot(b.mid_x() - p.x, b.mid_y() - p.y) <= p.reach })
+}
+
+// ---- Mines and fuses ----
+
+/// Mines around a spot. When there are too many, the oldest go.
+pub fn Game.lay_mines(mut g: Game, x: f32, y: f32, count: u64) {
+    for k in 0..count {
+        let (s, c) = std.f32.sin_cos(std.f32.TAU * k.to_f32() / (count - 1).to_f32())
+        let far: f32 = if k + 1 == count { 0.0 } else { 1.8 }
+        if on_map(x + c * far, y + s * far) { g.boosts.mines.push(Mine { x: x + c * far, y: y + s * far }) }
+    }
+    let count_now = g.boosts.mines.len()
+    if count_now > MOST_MINES { g.boosts.mines = [g.boosts.mines[k] for k in count_now - MOST_MINES..count_now] }
+}
+
+priv fn Game.step_mines(mut g: Game) {
+    let waiting: Vec<Mine> = []
+    g.by(.Skill, g.player_with(.Tim))
+    for m in std.mem.take(mut g.boosts.mines) {
+        if g.nearest_zombie(m.x, m.y, 0.0, MINE_REACH) is .None {
+            waiting.push(m)
+            continue
+        }
+        g.blast(m.x, m.y, MINE_SPLASH, MINE_DAMAGE)
+        cue_once(mut g, .Boom)
+    }
+    g.boosts.mines = move waiting
+}
+
+priv fn Game.step_fuses(mut g: Game) {
+    for k in 0..g.boosts.fuses.len() {
+        g.boosts.fuses[k].left -= STEP
+        let f = g.boosts.fuses[k]
+        if f.left > 0.0 { continue }
+        g.by(.Ability, f.player)
+        g.blast(f.x, f.y, FUSE_SPLASH, FUSE_DAMAGE * f.power)
+        cue_once(mut g, .Boom)
+    }
+    g.boosts.fuses.retain { f => f.left > 0.0 }
+}

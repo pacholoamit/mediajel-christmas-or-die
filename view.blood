@@ -1,0 +1,592 @@
+/// Turns the valley into lists the page can draw: models, sprites, lights, ground and stains.
+namespace mediajel_christmas
+
+pub const MESH_COUNT: u64 = 80
+pub const INSTANCE_SIZE: u64 = 10
+
+const PI: f32 = 3.1415927
+const SOUTH: f32 = 1.5707964
+
+/// One model, standing somewhere.
+@derive(Copy)
+pub struct Stand {
+    pub mesh: u64
+    pub x: f32
+    pub y: f32
+    pub height: f32 = 0.0
+    pub yaw: f32 = 0.0
+    pub scale: f32 = 1.0
+    pub clip: f32 = 0.0
+    pub time: f32 = 0.0
+    pub tint: f32 = 0.0
+    pub amount: f32 = 0.0
+    pub seed: f32 = 0.0
+}
+
+/// A flat picture: a glow, a bar, a ring on the ground.
+@derive(Copy)
+pub struct Sprite {
+    pub shape: f32
+    pub x: f32
+    pub y: f32
+    pub height: f32 = 0.05
+    pub width: f32
+    pub length: f32
+    pub turn: f32 = 0.0
+    pub r: f32
+    pub g: f32
+    pub b: f32
+    /// 0 adds light, 1 covers what's behind.
+    pub a: f32 = 0.0
+}
+
+@derive(Copy, Eq)
+pub enum Aim { Nothing, Build(Kind), Strike(Strike), Ability, Skill(Mate), Sell }
+
+pub struct View {
+    /// The player who's looking.
+    pub me: u64 = 0
+    /// The ids of the people they've selected.
+    pub picked: Vec<u32> = []
+    /// One list of numbers for each mesh.
+    pub racks: Vec<Vec<f32>> = []
+    pub sprites: Vec<f32> = []
+    pub lights: Vec<f32> = []
+    pub eye_x: f32 = 64.0
+    pub eye_y: f32 = 64.0
+    pub reach: f32 = 200.0
+    pub aim: Aim = .Nothing
+    pub at_x: f32 = 0.0
+    pub at_y: f32 = 0.0
+    pub inspect: Option<u64> = .None
+    /// How trampled each cell is, 0 to 1.
+    pub trodden: Vec<f32> = []
+    pub ground_for: u64 = 0
+    pub ground_at: f32 = -9.0
+    pub light_for: u64 = 0
+    pub buildable_for: u64 = 0
+    /// Models the page has loaded, one bit for each number from FIRST_NEW on. The others have a stand-in.
+    pub models: u64 = 0
+}
+
+pub fn View.new() -> View {
+    let v = View {}
+    for _ in 0..MESH_COUNT { v.racks.push([]) }
+    for _ in 0..CELLS { v.trodden.push(0.0) }
+    v
+}
+
+/// A steady random number from 0 to 1 for a cell or a slot.
+pub fn speck(n: u64) -> f32 {
+    let h = n.wrapping_mul(0x9E3779B97F4A7C15)
+    let h2 = (h ^ (h >> 29)).wrapping_mul(0xBF58476D1CE4E5B9)
+    (h2 >> 40).to_f32() / 16777216.0
+}
+
+pub fn View.sees(v: View, x: f32, y: f32) -> bool {
+    let dx = x - v.eye_x
+    let dy = y - v.eye_y
+    dx * dx + dy * dy < v.reach * v.reach
+}
+
+pub fn View.stand(mut v: View, s: Stand) {
+    if !v.sees(s.x, s.y) { return }
+    for n in [s.x, s.y, s.height, s.yaw, s.scale, s.clip, s.time, s.tint, s.amount, s.seed] { v.racks[s.mesh].push(n) }
+}
+
+pub fn View.flat(mut v: View, s: Sprite) {
+    if !v.sees(s.x, s.y) { return }
+    for n in [s.x, s.y, s.height, s.width, s.length, s.turn, s.r, s.g, s.b, s.a, s.shape, 0.0] { v.sprites.push(n) }
+}
+
+priv fn View.lamp(mut v: View, x: f32, y: f32, height: f32, radius: f32, r: f32, g: f32, b: f32) {
+    if v.lights.len() >= 84 || !v.sees(x, y) { return }
+    for n in [x, y, height, radius, r, g, b] { v.lights.push(n) }
+}
+
+pub fn View.draw(mut v: View, g: Game) {
+    for i in 0..v.racks.len() { v.racks[i].clear() }
+    v.sprites.clear()
+    v.lights.clear()
+    v.draw_valley(g)
+    v.draw_town(g)
+    v.draw_spots(g)
+    v.draw_swarm(g)
+    v.draw_people(g)
+    v.draw_drones(g)
+    v.draw_shots(g)
+    for e in g.effects { v.draw_effect(g, e) }
+    v.draw_aim(g)
+}
+
+// ---- The valley ----
+
+priv fn View.draw_valley(mut v: View, g: Game) {
+    let x0 = std.f32.clamp(v.eye_x - v.reach, 0.0, MAP_F - 1.0).to_u64()
+    let x1 = std.f32.clamp(v.eye_x + v.reach, 0.0, MAP_F - 1.0).to_u64()
+    let y0 = std.f32.clamp(v.eye_y - v.reach, 0.0, MAP_F - 1.0).to_u64()
+    let y1 = std.f32.clamp(v.eye_y + v.reach, 0.0, MAP_F - 1.0).to_u64()
+    if g.ground.len() < CELLS { return }
+    for y in y0..y1 + 1 {
+        for x in x0..x1 + 1 { v.draw_cell(g, x, y) }
+    }
+    for c in g.crates {
+        if c.taken { continue }
+        v.stand(Stand { mesh: 25, x: c.x, y: c.y, yaw: c.x * 3.0 })
+        let beat = 0.5 + std.f32.sin(g.wall * 3.0 + c.x) * 0.2
+        v.flat(Sprite { shape: 0.0, x: c.x, y: c.y, height: 0.6, width: 2.4, length: 2.4, r: 0.5 * beat, g: 0.32 * beat, b: 0.05 })
+    }
+}
+
+priv fn View.draw_cell(mut v: View, g: Game, x: u64, y: u64) {
+    let c = cell(x, y)
+    let luck = speck(c)
+    let px = x.to_f32() + 0.3 + luck * 0.4
+    let py = y.to_f32() + 0.3 + speck(c + 77777) * 0.4
+    let yaw = luck * PI * 2.0
+    match g.ground[c] {
+        .Pine => {
+            if luck > 0.62 { return }
+            let mesh: u64 = if speck(c + 5) > 0.5 { 20 } else { 21 }
+            v.stand(Stand { mesh, x: px, y: py, yaw, scale: 0.8 + speck(c + 9) * 0.55, seed: luck })
+        }
+        .Rock => {
+            if luck > 0.7 { return }
+            v.stand(Stand { mesh: 22, x: px, y: py, yaw, scale: 0.8 + speck(c + 9) * 0.7, seed: luck })
+        }
+        .Wreck => {
+            // One wreck for every pair of cells, or they'd stand inside each other.
+            if (x + y) % 2 == 1 { return }
+            let mesh: u64 = if luck > 0.8 { 24 } else if luck > 0.72 { 28 } else { 23 }
+            v.stand(Stand { mesh, x: px, y: py, yaw, seed: luck })
+        }
+        .Snow => {
+            if luck < 0.03 && next_to_road(g, x, y) && g.sites[c] == 0 { v.stand(Stand { mesh: 26, x: px, y: py, seed: luck }) }
+        }
+        _ => {}
+    }
+}
+
+priv fn next_to_road(g: Game, x: u64, y: u64) -> bool {
+    if x == 0 || y == 0 || x + 1 >= MAP || y + 1 >= MAP { return false }
+    g.ground[cell(x - 1, y)] == .Road || g.ground[cell(x + 1, y)] == .Road || g.ground[cell(x, y - 1)] == .Road
+        || g.ground[cell(x, y + 1)] == .Road
+}
+
+// ---- The town ----
+
+/// The part of a gun that turns, if it has one.
+priv fn Kind.head(k: Kind) -> Option<u64> {
+    match k {
+        .GunNest => .Some(13),
+        .FrostCannon => .Some(14),
+        .MortarPit => .Some(15),
+        .Floodlight => .Some(16),
+        .Sentry => .Some(17),
+        _ => .None,
+    }
+}
+
+/// Gates turn to stand in line with the walls beside them. Everything else shows its front to the south.
+priv fn facing(g: Game, b: Building) -> f32 {
+    if b.kind == .Wall { return 0.0 }
+    if b.kind != .Gate { return SOUTH }
+    let north = b.y > 0 && is_fence(g, b.x, b.y - 1)
+    let south = b.y + 1 < MAP && is_fence(g, b.x, b.y + 1)
+    if north || south { 0.0 } else { SOUTH }
+}
+
+priv fn is_fence(g: Game, x: u64, y: u64) -> bool {
+    let site = g.sites[cell(x, y)].to_u64()
+    if site == 0 { return false }
+    let kind = g.buildings[site - 1].kind
+    kind == .Wall || kind == .Gate
+}
+
+priv fn View.draw_town(mut v: View, g: Game) {
+    for i in 0..g.buildings.len() {
+        let b = g.buildings[i]
+        if !b.up || !v.sees(b.mid_x(), b.mid_y()) { continue }
+        v.draw_building(g, b, v.inspect == .Some(i))
+    }
+}
+
+priv fn View.draw_building(mut v: View, g: Game, b: Building, picked: bool) {
+    let x = b.mid_x()
+    let y = b.mid_y()
+    let health = std.f32.clamp(b.hp / g.full_health(b.kind), 0.0, 1.0)
+    let rise = std.f32.min(b.age * 3.0, 1.0)
+    let scale = 0.7 + 0.3 * rise
+    let frozen = b.frost > 0.0
+    let tint = if picked { 6.0 } else if frozen { 2.0 } else if health < 0.75 { 5.0 } else { 0.0 }
+    let amount = if picked || frozen { 1.0 } else { 1.0 - health }
+    let seed = speck(cell(b.x, b.y))
+    v.stand(Stand { mesh: b.kind.index(), x, y, yaw: facing(g, b), scale, tint, amount, seed })
+    if b.kind.head() is .Some(mesh) {
+        let kick = if b.since < 0.08 { 0.06 } else { 0.0 }
+        let hx = x - std.f32.cos(b.aim) * kick
+        let hy = y - std.f32.sin(b.aim) * kick
+        v.stand(Stand { mesh, x: hx, y: hy, yaw: b.aim, scale, tint, amount, seed })
+    }
+    v.draw_smoke(g, b, health, seed)
+    if picked { v.draw_reach(g, b) }
+    if health < 0.98 && b.quiet < 5.0 { v.bar(x, y, 2.4, b.kind.plan().size.to_f32() * 0.8, health, false) }
+}
+
+priv fn View.draw_reach(mut v: View, g: Game, b: Building) {
+    let size = b.kind.plan().size.to_f32() + 0.3
+    let x = b.mid_x()
+    let y = b.mid_y()
+    v.flat(Sprite { shape: 10.0, x, y, width: size, length: size, r: 0.5, g: 0.42, b: 0.12, a: 0.25 })
+    let reach = g.reach(b)
+    if reach > 0.0 { v.flat(Sprite { shape: 11.0, x, y, width: reach * 2.0, length: reach * 2.0, r: 0.5, g: 0.42, b: 0.12, a: 0.2 }) }
+}
+
+/// Exhaust from whatever burns diesel, and fire from whatever is about to fall.
+priv fn View.draw_smoke(mut v: View, g: Game, b: Building, health: f32, seed: f32) {
+    let x = b.mid_x()
+    let y = b.mid_y()
+    if b.kind == .Generator || b.kind == .Armory || b.kind == .Hq {
+        let top = if b.kind == .Hq { 4.2 } else { 2.0 }
+        for i in 0..4u64 {
+            let k = (g.wall * 0.28 + seed + i.to_f32() * 0.25) % 1.0
+            let wide = 0.5 + k * 1.9
+            let thick = (1.0 - k) * 0.22
+            v.flat(Sprite { shape: 0.0, x: x + 0.4 + k * 1.6, y: y - 0.3 - k * 0.5, height: top + k * 2.6, width: wide, length: wide,
+                r: 0.12 * thick, g: 0.12 * thick, b: 0.13 * thick, a: thick })
+        }
+    }
+    if health < 0.4 && b.kind != .Wall && b.kind != .Gate {
+        v.draw_fire(g, x, y, 1.0, seed)
+        v.lamp(x, y, 1.6, 6.0, 1.6, 0.6, 0.15)
+    }
+}
+
+priv fn View.draw_fire(mut v: View, g: Game, x: f32, y: f32, height: f32, seed: f32) {
+    for i in 0..5u64 {
+        let k = (g.wall * 1.3 + seed * 7.0 + i.to_f32() * 0.2) % 1.0
+        let heat = 1.0 - k
+        let sway = std.f32.sin(g.wall * 5.0 + i.to_f32() * 2.1 + seed * 9.0) * 0.25
+        v.flat(Sprite { shape: 0.0, x: x + sway, y, height: height + k * 1.5, width: 0.4 + heat * 0.7, length: 0.6 + heat * 0.8,
+            r: 1.5 * heat, g: 0.55 * heat * heat, b: 0.1 * heat, a: 0.0 })
+    }
+}
+
+pub fn View.bar(mut v: View, x: f32, y: f32, height: f32, width: f32, health: f32, friend: bool) {
+    let k = std.f32.clamp(health, 0.0, 1.0)
+    v.flat(Sprite { shape: 1.0, x, y, height, width: width + 0.08, length: 0.17, r: 0.02, g: 0.02, b: 0.02, a: 0.85 })
+    let full = Sprite { shape: 1.0, x: x - width * (1.0 - k) * 0.5, y: y + 0.02, height, width: width * k, length: 0.1, r: 0.0, g: 0.0, b: 0.0, a: 1.0 }
+    if friend {
+        v.flat(Sprite { r: 0.62, g: 0.7, b: 0.66, ..full })
+    } else {
+        v.flat(Sprite { r: 0.75, g: 0.13 + k * 0.4, b: 0.05, ..full })
+    }
+}
+
+// ---- The people ----
+
+/// Until they have models of their own, the last three heroes and the legends borrow one.
+priv fn Hero.mesh(h: Hero) -> u64 {
+    match h {
+        .Nutcracker => 49,
+        .Krampus => 35,
+        _ => std.num.min(40 + h.index(), 48),
+    }
+}
+
+priv fn View.model_of(v: View, r: Role) -> u64 {
+    match r {
+        .Lead(hero) => hero.mesh(),
+        .Mate(_) => if v.has(53) { 53 } else { 49 },
+        .Guard | .Backup => 49,
+    }
+}
+
+/// Picks the colour of a coat. Contractors and the three heroes without a likeness have one of their own for good: eight
+/// colours in three shades, taken apart again by `cloth` in render.js.
+priv fn Unit.coat(u: Unit) -> f32 {
+    let n = match u.role {
+        .Mate(mate) => mate.index(),
+        .Lead(hero) => MATE_COUNT + hero.index() % 8,
+        .Guard | .Backup => return speck(u.id.to_u64()),
+    }
+    ((n % 8).to_f32() + 0.5) / 57.04 + (n / 8).to_f32() / 7.13
+}
+
+priv fn View.draw_people(mut v: View, g: Game) {
+    let behind = 1.0 - std.f32.clamp(g.spare / STEP, 0.0, 1.0)
+    for i in 0..g.units.len() {
+        let u = g.units[i]
+        let x = u.x - u.dx * behind
+        let y = u.y - u.dy * behind
+        let moving = u.dx * u.dx + u.dy * u.dy > 0.0004
+        let clip = if u.out { 4.0 } else if moving { 2.0 } else if u.since < 0.5 { 3.0 } else { 0.0 }
+        let time = if u.out { 9.0 } else if clip == 3.0 { u.since } else { g.wall + i.to_f32() * 0.37 }
+        let picked = v.picked.contains(u.id)
+        let tint = if u.hurt > 0.0 { 1.0 } else if picked { 6.0 } else { 0.0 }
+        let scale: f32 = if u.role == .Lead(.Krampus) { 0.55 } else { 1.0 }
+        v.stand(Stand { mesh: v.model_of(u.role), x, y, yaw: u.heading, scale, clip, time, tint, amount: 0.5, seed: u.coat() })
+        v.draw_badge(u, x, y, picked)
+    }
+}
+
+/// Spots where something goes on for a while, and mines in the snow.
+priv fn View.draw_spots(mut v: View, g: Game) {
+    for p in g.boosts.patches {
+        let (red, green, blue) = match p.deed {
+            .Mark | .Brawl => (0.8f32, 0.16f32, 0.05f32),
+            .Shield => (0.2f32, 0.5f32, 0.9f32),
+            .Push | .Pull => (0.35f32, 0.5f32, 0.6f32),
+            .Light => (0.9f32, 0.85f32, 0.6f32),
+            .Blaze => (0.9f32, 0.3f32, 0.05f32),
+        }
+        if p.deed == .Blaze { v.draw_flame(p.x, p.y, p.reach * 0.6, g.wall + p.x) }
+        if p.deed == .Shield && p.reach > MAP_F { continue }
+        let wide = p.reach * 2.0
+        v.flat(Sprite { shape: 11.0, x: p.x, y: p.y, width: wide, length: wide, r: red, g: green, b: blue, a: 0.4 })
+    }
+    for m in g.boosts.mines {
+        let glow: f32 = if std.f32.fract(g.wall + m.x) < 0.2 { 1.8 } else { 0.25 }
+        v.flat(Sprite { shape: 0.0, x: m.x, y: m.y, width: 0.6, length: 0.6, r: 0.05, g: 0.05, b: 0.05, a: 0.9 })
+        v.flat(Sprite { shape: 0.0, x: m.x, y: m.y, height: 0.12, width: 0.22, length: 0.22, r: glow, g: 0.1 * glow, b: 0.05 * glow })
+    }
+    for z in g.zombies {
+        if z.mark <= 0.0 || z.hp <= 0.0 || !v.sees(z.x, z.y) { continue }
+        v.flat(Sprite { shape: 11.0, x: z.x, y: z.y, width: 0.95, length: 0.95, r: 0.8, g: 0.16, b: 0.05, a: 0.4 })
+    }
+}
+
+/// Small guns in the air: a dark body, a light that blinks, and a shadow. There's no model for them yet.
+priv fn View.draw_drones(mut v: View, g: Game) {
+    for d in g.boosts.drones {
+        let sway = std.f32.sin(g.wall * 3.0 + d.turn) * 0.08
+        let glow: f32 = if std.f32.fract(g.wall * 1.5 + d.turn) < 0.5 { 1.6 } else { 0.5 }
+        v.flat(Sprite { shape: 0.0, x: d.x, y: d.y, width: 0.6, length: 0.6, r: 0.0, g: 0.0, b: 0.0, a: 0.35 })
+        if v.has(69) {
+            // It looks outwards, away from the hero it circles
+            v.stand(Stand { mesh: 69, x: d.x, y: d.y, height: DRONE_HIGH + sway, yaw: d.turn })
+            continue
+        }
+        v.flat(Sprite { shape: 0.0, x: d.x, y: d.y, height: DRONE_HIGH + sway, width: 0.55, length: 0.55, r: 0.04, g: 0.05, b: 0.06, a: 0.95 })
+        v.flat(Sprite { shape: 0.0, x: d.x, y: d.y, height: DRONE_HIGH + sway + 0.05, width: 0.3, length: 0.3, r: 0.3 * glow, g: 1.2 * glow, b: 1.0 * glow })
+    }
+}
+
+/// The ring under somebody's feet, and their health when it matters.
+priv fn View.draw_badge(mut v: View, u: Unit, x: f32, y: f32, picked: bool) {
+    if u.out { return }
+    let lead = u.role is .Lead(_)
+    if picked {
+        v.flat(Sprite { shape: 11.0, x, y, width: 1.3, length: 1.3, r: 0.85, g: 0.72, b: 0.2, a: 0.8 })
+        if u.route is .Some(_) { v.flat(Sprite { shape: 11.0, x: u.goal_x, y: u.goal_y, width: 0.6, length: 0.6, r: 0.6, g: 0.5, b: 0.14, a: 0.5 }) }
+    } else if lead {
+        v.flat(Sprite { shape: 11.0, x, y, width: 1.2, length: 1.2, r: 0.4, g: 0.42, b: 0.42, a: 0.45 })
+    }
+    if u.hp < u.full * 0.98 || (lead && picked) { v.bar(x, y, 1.35, 0.9, u.hp / u.full, true) }
+}
+
+// ---- What flies ----
+
+priv fn View.draw_shots(mut v: View, g: Game) {
+    for s in g.shots {
+        if s.age < 0.0 || s.flight <= 0.0 { continue }
+        let k = std.f32.clamp(s.age / s.flight, 0.0, 1.0)
+        let x = s.x + (s.to_x - s.x) * k
+        let y = s.y + (s.to_y - s.y) * k
+        let turn = std.f32.atan2(s.to_y - s.y, s.to_x - s.x)
+        match s.kind {
+            .Bullet => v.flat(Sprite { shape: 13.0, x, y, height: s.z * (1.0 - k) + 0.4 * k, width: 0.07, length: 1.1, turn, r: 2.2, g: 1.4, b: 0.5 }),
+            .Frost => v.flat(Sprite { shape: 0.0, x, y, height: 0.9, width: 0.5 + k * 1.5, length: 0.5 + k * 1.5, r: 0.16, g: 0.24, b: 0.3, a: 0.15 }),
+            .Shell | .Grenade | .Cluster => {
+                let arc: f32 = if s.kind == .Shell { 28.0 } else { 6.0 }
+                let height = s.z * (1.0 - k) + arc * k * (1.0 - k)
+                v.stand(Stand { mesh: 51, x, y, height, yaw: turn })
+                v.flat(Sprite { shape: 0.0, x, y, height, width: 0.7, length: 0.7, r: 0.7, g: 0.35, b: 0.1 })
+            }
+            .GiftBomb => v.stand(Stand { mesh: 50, x, y, height: (1.0 - k) * 14.0, yaw: s.age * 4.0 }),
+            .Bile => {
+                let height = 0.9 + 4.0 * k * (1.0 - k) * 2.4
+                v.flat(Sprite { shape: 0.0, x, y, height, width: 0.75, length: 0.75, r: 0.12, g: 0.4, b: 0.34, a: 0.3 })
+            }
+        }
+    }
+}
+
+priv fn View.puff(mut v: View, e: Effect, count: u64, spread: f32, wide: f32, shade: f32, thick: f32) {
+    let k = e.age / e.life
+    for i in 0..count {
+        let a = i.to_f32() * 6.2832 / count.to_f32() + e.x * 3.0
+        let far = spread * std.f32.sqrt(k)
+        let t = thick * (1.0 - k)
+        v.flat(Sprite { shape: 0.0, x: e.x + std.f32.cos(a) * far, y: e.y + std.f32.sin(a) * far, height: e.z + 0.4 + k * wide * 0.8,
+            width: wide * (0.5 + k), length: wide * (0.5 + k), r: shade * t, g: shade * t, b: shade * 1.04 * t, a: t })
+    }
+}
+
+priv fn View.draw_boom(mut v: View, e: Effect) {
+    let k = e.age / e.life
+    v.puff(e, 7, e.size * 0.9, e.size * 0.9, 0.2, 0.92)
+    if k < 0.45 {
+        let heat = 1.0 - k / 0.45
+        for i in 0..5u64 {
+            let a = i.to_f32() * 1.2566 + e.y
+            let far = e.size * 0.35 * k * 2.0
+            let wide = e.size * (0.7 + k)
+            v.flat(Sprite { shape: 0.0, x: e.x + std.f32.cos(a) * far, y: e.y + std.f32.sin(a) * far, height: 0.5 + k * 2.0, width: wide,
+                length: wide, r: 2.6 * heat, g: 1.0 * heat * heat, b: 0.2 * heat * heat })
+        }
+        for i in 0..10u64 {
+            let a = i.to_f32() * 0.6283 + e.x * 5.0
+            let far = e.size * (0.3 + k * 3.0)
+            v.flat(Sprite { shape: 2.0, x: e.x + std.f32.cos(a) * far, y: e.y + std.f32.sin(a) * far, height: 0.4 + speck(i) * 2.0 * heat,
+                width: 0.07, length: 0.6, turn: a, r: 2.4 * heat, g: 1.2 * heat, b: 0.3 * heat })
+        }
+        v.lamp(e.x, e.y, 1.6, e.size * 4.5, 5.0 * heat, 2.2 * heat, 0.6 * heat)
+    }
+}
+
+priv fn View.draw_zap(mut v: View, g: Game, e: Effect) {
+    let k = 1.0 - e.age / e.life
+    let dx = e.x2 - e.x
+    let dy = e.y2 - e.y
+    let steps: u64 = 5
+    let px = e.x
+    let py = e.y
+    let far = std.f32.sqrt(dx * dx + dy * dy)
+    for i in 1..steps + 1 {
+        let t = i.to_f32() / steps.to_f32()
+        let jag = if i == steps { 0.0 } else { (speck(i + (g.wall * 30.0).to_u64() * 7 + (e.x * 10.0).to_u64()) - 0.5) * far * 0.22 }
+        let nx = e.x + dx * t - dy / std.f32.max(far, 0.01) * jag
+        let ny = e.y + dy * t + dx / std.f32.max(far, 0.01) * jag
+        let len = std.f32.sqrt((nx - px) * (nx - px) + (ny - py) * (ny - py))
+        let height = e.z * (1.0 - t) + 0.7 * t
+        v.flat(Sprite { shape: 13.0, x: px, y: py, height, width: 0.16, length: len, turn: std.f32.atan2(ny - py, nx - px), r: 0.7 * k, g: 1.5 * k, b: 2.6 * k })
+        px = nx
+        py = ny
+    }
+    v.lamp(e.x2, e.y2, 1.0, 5.0, 0.6 * k, 1.4 * k, 2.6 * k)
+}
+
+priv fn View.ring(mut v: View, e: Effect, r: f32, g: f32, b: f32) {
+    let k = e.age / e.life
+    let wide = e.size * 2.0 * std.f32.sqrt(k)
+    let fade = 1.0 - k
+    v.flat(Sprite { shape: 11.0, x: e.x, y: e.y, width: wide, length: wide, r: r * fade, g: g * fade, b: b * fade })
+    v.flat(Sprite { shape: 12.0, x: e.x, y: e.y, width: wide, length: wide, r: r * fade * 0.25, g: g * fade * 0.25, b: b * fade * 0.25 })
+}
+
+priv fn View.draw_effect(mut v: View, g: Game, e: Effect) {
+    if e.age < 0.0 || e.life <= 0.0 || e.age > e.life { return }
+    let k = e.age / e.life
+    match e.kind {
+        .Muzzle => {
+            let heat = 1.0 - k
+            v.flat(Sprite { shape: 0.0, x: e.x, y: e.y, height: e.z, width: 0.7, length: 0.7, r: 2.4 * heat, g: 1.5 * heat, b: 0.5 * heat })
+            v.lamp(e.x, e.y, e.z, 4.0, 1.6 * heat, 1.0 * heat, 0.4 * heat)
+        }
+        .Boom => v.draw_boom(e),
+        .Zap => v.draw_zap(g, e),
+        .Frost => v.puff(e, 5, e.size * 0.7, e.size * 0.6, 0.75, 0.3),
+        .Gore => {
+            for i in 0..5u64 {
+                let a = i.to_f32() * 1.2566 + e.x * 7.0
+                let far = k * e.size * 0.9
+                v.flat(Sprite { shape: 0.0, x: e.x + std.f32.cos(a) * far, y: e.y + std.f32.sin(a) * far, height: 0.7 + k * (1.0 - k) * 2.4 - k * 0.6,
+                    width: 0.22, length: 0.22, r: 0.2 * (1.0 - k), g: 0.006, b: 0.004, a: 0.9 * (1.0 - k) })
+            }
+        }
+        .Dust | .Collapse => v.puff(e, 9, e.size * 1.1, e.size * 1.1, 0.24, 0.55),
+        .Mend => v.ring(e, 0.35, 1.1, 0.6),
+        .Rally => v.ring(e, 1.6, 0.95, 0.25),
+        .Freeze => v.ring(e, 0.5, 1.1, 1.7),
+        .Pulse => {
+            v.ring(e, 0.5, 1.2, 2.2)
+            v.lamp(e.x, e.y, 1.5, e.size * 2.0, 0.8 * (1.0 - k), 1.8 * (1.0 - k), 3.0 * (1.0 - k))
+        }
+        .Flare => {
+            let flick = 0.8 + std.f32.sin(g.wall * 31.0) * 0.2
+            v.flat(Sprite { shape: 0.0, x: e.x, y: e.y, height: 0.5, width: 2.6, length: 2.6, r: 2.6 * flick, g: 0.35, b: 0.5 })
+            v.puff(e, 4, 1.6, 1.6, 0.35, 0.3)
+            v.lamp(e.x, e.y, 1.2, 13.0, 3.4 * flick, 0.4, 0.6)
+        }
+        .Beam => {
+            let turn = std.f32.atan2(e.y2 - e.y, e.x2 - e.x)
+            let long = std.f32.hypot(e.x2 - e.x, e.y2 - e.y)
+            let heat = 1.0 - k * 0.6
+            v.flat(Sprite { shape: 13.0, x: (e.x + e.x2) * 0.5, y: (e.y + e.y2) * 0.5, height: e.z, width: 0.45, length: long, turn, r: 1.8 * heat, g: 1.7 * heat, b: 1.3 * heat })
+            v.lamp(e.x2, e.y2, 1.0, 5.0, 1.4 * heat, 1.3 * heat, 1.0 * heat)
+        }
+        .Flame => for i in 0..4u64 {
+            let far = std.f32.min((k + i.to_f32() * 0.2), 1.0)
+            let wide = 0.4 + far * 1.5
+            let heat = 1.0 - far * 0.8
+            v.flat(Sprite { shape: 0.0, x: e.x + (e.x2 - e.x) * far, y: e.y + (e.y2 - e.y) * far, height: e.z, width: wide, length: wide, r: 2.0 * heat, g: 0.8 * heat * heat, b: 0.1 })
+        },
+        .Cash => v.flat(Sprite { shape: 0.0, x: e.x, y: e.y, height: 0.8 + k * 1.5, width: 0.9, length: 0.9, r: 0.9 * (1.0 - k), g: 0.7 * (1.0 - k), b: 0.1 }),
+        .Sleigh => {
+            let x = e.x + (e.x2 - e.x) * k
+            let y = e.y + (e.y2 - e.y) * k
+            v.stand(Stand { mesh: 52, x, y, height: 9.0, yaw: std.f32.atan2(e.y2 - e.y, e.x2 - e.x) })
+            v.lamp(x, y, 8.0, 9.0, 1.6, 0.9, 0.4)
+        }
+    }
+}
+
+// ---- What the pointer is about to do ----
+
+pub fn corner(at: f32, size: u64) -> u64 {
+    let low = at - size.to_f32() * 0.5 + 0.5
+    std.f32.clamp(low, 0.0, MAP_F - size.to_f32()).to_u64()
+}
+
+priv fn View.draw_aim(mut v: View, g: Game) {
+    match v.aim {
+        .Nothing => {}
+        .Build(kind) => v.draw_ghost(g, kind),
+        .Sell => {
+            if g.building_at(v.at_x, v.at_y) is .Some(i) {
+                let b = g.buildings[i]
+                let size = b.kind.plan().size.to_f32() + 0.2
+                v.flat(Sprite { shape: 10.0, x: b.mid_x(), y: b.mid_y(), width: size, length: size, r: 0.8, g: 0.12, b: 0.06, a: 0.4 })
+            }
+        }
+        .Strike(which) => {
+            let wide = if which == .GiftBomb { 7.2 } else { 5.2 }
+            let long = if which == .GiftBomb { 7.2 } else { 26.0 }
+            if which == .GiftBomb { v.target(wide) } else { v.flat(Sprite { shape: 10.0, x: v.at_x, y: v.at_y, width: long, length: wide, r: 0.8, g: 0.12, b: 0.06, a: 0.35 }) }
+        }
+        .Ability => if v.me < g.players.len() { v.target(aim_width(g.players[v.me].hero)) },
+        .Skill(m) => if m.aims() { v.target(m.width()) },
+    }
+}
+
+priv fn aim_width(h: Hero) -> f32 {
+    match h {
+        .Jenny => 12.0,
+        .Cortney => 44.0,
+        .Ben => 5.0,
+        _ => 14.0,
+    }
+}
+
+priv fn View.target(mut v: View, wide: f32) {
+    v.flat(Sprite { shape: 11.0, x: v.at_x, y: v.at_y, width: wide, length: wide, r: 0.9, g: 0.15, b: 0.08, a: 0.7 })
+    v.flat(Sprite { shape: 12.0, x: v.at_x, y: v.at_y, width: wide, length: wide, r: 0.22, g: 0.03, b: 0.02, a: 0.15 })
+}
+
+priv fn View.draw_ghost(mut v: View, g: Game, kind: Kind) {
+    let plan = kind.plan()
+    let x = corner(v.at_x, plan.size)
+    let y = corner(v.at_y, plan.size)
+    let ok = g.refusal(kind, x, y) is .None
+    let ghost = Building { kind, x, y, hp: 1.0, aim: SOUTH }
+    let tint = if ok { 3.0 } else { 4.0 }
+    v.stand(Stand { mesh: kind.index(), x: ghost.mid_x(), y: ghost.mid_y(), yaw: facing(g, ghost), tint, amount: 1.0 })
+    if kind.head() is .Some(mesh) { v.stand(Stand { mesh, x: ghost.mid_x(), y: ghost.mid_y(), yaw: SOUTH, tint, amount: 1.0 }) }
+    let size = plan.size.to_f32()
+    let r = if ok { 0.12 } else { 0.7 }
+    let green = if ok { 0.55 } else { 0.08 }
+    v.flat(Sprite { shape: 10.0, x: ghost.mid_x(), y: ghost.mid_y(), width: size, length: size, r, g: green, b: 0.12, a: 0.35 })
+    let reach = g.reach(ghost)
+    if reach > 0.0 { v.flat(Sprite { shape: 11.0, x: ghost.mid_x(), y: ghost.mid_y(), width: reach * 2.0, length: reach * 2.0, r, g: green, b: 0.12, a: 0.3 }) }
+}

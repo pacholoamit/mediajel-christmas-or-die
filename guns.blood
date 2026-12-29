@@ -1,0 +1,479 @@
+/// The town's guns and what comes out of them: bullets, frost, shells and lightning.
+namespace mediajel_christmas
+
+/// Radians a gun turns in a second, and how far off its target it may point and still fire.
+const TURN_SPEED: f32 = 12.0
+const AIMED: f32 = 0.3
+/// A floodlight sweeps.
+const SWEEP_SPEED: f32 = 2.5
+/// Seconds before a gun with nothing to shoot at looks again.
+const LOOK_AGAIN: f32 = 0.2
+const TRACER_SPEED: f32 = 60.0
+
+const FROST_FLIGHT: f32 = 0.22
+const FROST_TIME: f32 = 2.0
+const TREE_TOP: f32 = 2.9
+/// The widest gap lightning crosses.
+const JUMP: f32 = 3.0
+const LIGHT_BONUS: f32 = 1.2
+const MAX_EFFECTS: u64 = 400
+
+/// Seconds a mortar shell is in the air.
+pub const SHELL_FLIGHT: f32 = 1.3
+
+pub fn Game.step_guns(mut g: Game) {
+    let rate = STEP * g.fire_rate()
+    let output = g.output()
+    let jenny = g.leads(.Jenny)
+    for i in 0..g.buildings.len() {
+        let kind = g.buildings[i].kind
+        if !g.buildings[i].up || !kind.aims() { continue }
+        let pace = g.gun_pace(kind, output, jenny)
+        // No power at all: the gun hangs where it is.
+        if pace <= 0.0 { continue }
+        g.buildings[i].since += STEP
+        g.buildings[i].clock -= rate * pace
+        g.work_gun(i)
+    }
+    g.fly_shots()
+    g.age_effects()
+    g.count_down()
+}
+
+priv fn Kind.aims(k: Kind) -> bool {
+    k == .GunNest || k == .Sentry || k == .FrostCannon || k == .MortarPit || k == .TeslaTree || k == .Floodlight
+}
+
+/// How fast a gun works, next to its plan.
+priv fn Game.gun_pace(g: Game, kind: Kind, output: f32, jenny: bool) -> f32 {
+    let plan = kind.plan()
+    let pace: f32 = if plan.draw > 0.0 { output } else { 1.0 }
+    if g.gun_uses(kind) > 0.0 && g.ammo < plan.uses { pace *= 0.5 }
+    if kind == .MortarPit && jenny { pace /= 0.75 }
+    if kind == .Sentry { pace *= 1.0 + g.bonus(.LiveDeploy, 0.4) }
+    pace
+}
+
+/// Ammunition for one shot. With All Hands on Deck there's none needed while it lasts.
+priv fn Game.gun_uses(g: Game, kind: Kind) -> f32 { if g.rally > 0.0 && g.has_combo(.OnDeck) { 0.0 } else { kind.plan().uses } }
+
+/// How much faster than usual everyone shoots.
+pub fn Game.fire_rate(g: Game) -> f32 {
+    let rate: f32 = if g.rally > 0.0 { 1.6 } else { 1.0 }
+    if g.boosts.reload > 0.0 { rate *= RELOAD_RATE }
+    if g.boosts.roadblock > 0.0 { rate *= ROADBLOCK_RATE }
+    rate * (1.0 + 0.25 * g.gift_share(.DoubleShifts)) * (1.0 + 0.1 * g.rank(.Overclock)) * g.with(.Sean, 1.05)
+}
+
+/// How far a building shoots right now, with gifts and floodlights counted in.
+pub fn Game.reach(g: Game, b: Building) -> f32 {
+    let reach = b.kind.plan().range
+    let barrel = b.kind == .GunNest || b.kind == .Sentry
+    if barrel { reach += 2.0 * g.gift_share(.LongBarrels) }
+    if (barrel || b.kind == .TeslaTree) && g.is_night() && g.floodlit(b) { reach *= LIGHT_BONUS }
+    if g.boosts.page > 0.0 { reach *= PAGE_REACH }
+    reach * (1.0 + 0.06 * g.rank(.LongSight)) * g.with(.Lal, 1.04)
+}
+
+priv fn Game.floodlit(g: Game, b: Building) -> bool {
+    if g.boosts.patches.any({ p => p.deed == .Light && std.f32.hypot(b.mid_x() - p.x, b.mid_y() - p.y) <= p.reach }) { return true }
+    let range = Kind.plan(.Floodlight).range * (if g.leads(.Lauren) { 1.3 } else { 1.0 })
+    for light in g.buildings {
+        if light.kind != .Floodlight || !light.up { continue }
+        if std.f32.hypot(light.mid_x() - b.mid_x(), light.mid_y() - b.mid_y()) <= range { return true }
+    }
+    false
+}
+
+/// One gun's turn: look for a target, turn towards it, and fire when loaded and lined up.
+priv fn Game.work_gun(mut g: Game, i: u64) {
+    let b = g.buildings[i]
+    let loaded = b.clock <= 0.0
+    let quick = b.kind == .GunNest || b.kind == .Sentry || b.kind == .FrostCannon
+    // Between shots only the quick guns keep their barrels on the target.
+    if !loaded && !(quick && b.since < 1.0) { return }
+    let .Some(target) = g.gun_target(b) else {
+        if loaded { g.buildings[i].clock = look_again(i) }
+        return
+    }
+    let lined_up = g.turn_gun(i, target.x, target.y)
+    if !loaded || b.kind == .Floodlight || !(lined_up || b.kind == .TeslaTree) { return }
+    let plan = b.kind.plan()
+    g.buildings[i].clock = plan.reload + std.f32.max(b.clock, - STEP)
+    g.buildings[i].since = 0.0
+    g.ammo = std.f32.max(0.0, g.ammo - g.gun_uses(b.kind))
+    g.fire_gun(g.buildings[i], target, b.since > 1.0)
+}
+
+/// How long to wait before looking for a target again. Those who came together would all look in the same
+/// step, so each waits a time of their own.
+priv fn look_again(i: u64) -> f32 { LOOK_AGAIN * (0.75 + 0.5 * std.f32.fract(i.to_f32() * 0.618)) }
+
+/// Where a gun wants to hit, and whom.
+@derive(Copy)
+priv struct Mark {
+    x: f32
+    y: f32
+    zombie: u64
+}
+
+priv fn Game.gun_target(g: Game, b: Building) -> Option<Mark> {
+    let reach = g.reach(b)
+    if b.kind == .MortarPit { return g.thickest(b, reach) }
+    let .Some(zombie) = g.nearest_zombie(b.mid_x(), b.mid_y(), 0.0, reach) else { return .None }
+    .Some(Mark { x: g.zombies[zombie].x, y: g.zombies[zombie].y, zombie })
+}
+
+/// Turns a gun part of the way. Answers whether it's lined up.
+priv fn Game.turn_gun(mut g: Game, i: u64, x: f32, y: f32) -> bool {
+    let b = g.buildings[i]
+    let to = std.f32.atan2(y - b.mid_y(), x - b.mid_x())
+    let speed = if b.kind == .Floodlight { SWEEP_SPEED } else { TURN_SPEED }
+    g.buildings[i].aim = turn_towards(b.aim, to, speed * STEP)
+    angle_between(g.buildings[i].aim, to).abs() < AIMED
+}
+
+/// Part of the turn from one heading to another, the short way round.
+pub fn turn_towards(from: f32, to: f32, most: f32) -> f32 {
+    angle_between(0.0, from + std.f32.clamp(angle_between(from, to), - most, most))
+}
+
+/// The turn from one heading to another, between minus and plus half a circle.
+pub fn angle_between(from: f32, to: f32) -> f32 {
+    std.f32.rem_euclid(to - from + std.f32.PI, std.f32.TAU) - std.f32.PI
+}
+
+priv fn Game.fire_gun(mut g: Game, b: Building, target: Mark, opening: bool) {
+    g.by(b.kind.source())
+    let plan = b.kind.plan()
+    let x = b.mid_x()
+    let y = b.mid_y()
+    let damage = plan.damage * g.punch()
+    match b.kind {
+        .FrostCannon => {
+            g.shots.push(Shot { kind: .Frost, x, y, z: 1.2, to_x: target.x, to_y: target.y, age: 0.0, flight: FROST_FLIGHT, damage, splash: plan.splash, by: g.report.hand })
+            g.report.shots += 1
+            cue_once(mut g, .Frost)
+        }
+        .MortarPit => {
+            g.launch_shell(x, y, target.x, target.y, 0.0)
+            g.noise(x, y, 14.0)
+        }
+        .TeslaTree => {
+            let _ = g.zap(x, y, TREE_TOP, target.zombie, damage, 6 + (4.0 * g.gift_share(.HighVoltage)).round().to_u64())
+        }
+        _ => {
+            let round = GunRound { x, y, z: 1.1, barrel: 0.9, damage: damage * g.nest_power(b.kind), loud: 9.0 }
+            g.shoot_at(round, target.zombie, opening)
+            if g.boosts.channels > 0.0 && b.kind == .GunNest && g.second_target(b, target.zombie) is .Some(other) { g.shoot_at(round, other, false) }
+        }
+    }
+}
+
+/// What contractors and combos add to gun nests.
+priv fn Game.nest_power(g: Game, kind: Kind) -> f32 {
+    if kind != .GunNest { return 1.0 }
+    g.with(.Royce, 1.1) * (if g.bounty > 0.0 { 1.0 + g.bonus(.EnterprisePlan, 0.25) } else { 1.0 })
+}
+
+/// The nearest within reach but for one.
+priv fn Game.second_target(g: Game, b: Building, first: u64) -> Option<u64> {
+    let best = 999.0f32
+    let found: Option<u64> = .None
+    for i in herd_near(g, b.mid_x(), b.mid_y(), g.reach(b)) {
+        let away = std.f32.hypot(g.zombies[i].x - b.mid_x(), g.zombies[i].y - b.mid_y())
+        if i == first || away >= best { continue }
+        best = away
+        found = .Some(i)
+    }
+    found
+}
+
+// ---- Bullets ----
+
+/// A shot straight at a zombie, by a gun or a person.
+@derive(Copy)
+pub struct GunRound {
+    pub x: f32
+    pub y: f32
+    pub z: f32
+    /// From the middle of the shooter to the muzzle.
+    pub barrel: f32
+    pub damage: f32
+    /// How far off it wakes sleepers.
+    pub loud: f32
+}
+
+/// The hit lands at once. The flash and the tracer that follows are for the eye.
+pub fn Game.shoot_at(mut g: Game, r: GunRound, zombie: u64, opening: bool) {
+    let to_x = g.zombies[zombie].x
+    let to_y = g.zombies[zombie].y
+    let away = std.f32.max(std.f32.hypot(to_x - r.x, to_y - r.y), 0.01)
+    let barrel = std.f32.min(r.barrel / away, 1.0)
+    let x = r.x + (to_x - r.x) * barrel
+    let y = r.y + (to_y - r.y) * barrel
+    g.effects.push(Effect { kind: .Muzzle, x, y, z: r.z, x2: to_x, y2: to_y, size: 0.5, life: 0.07 })
+    g.report.shots += 1
+    g.shots.push(Shot { kind: .Bullet, x, y, z: r.z, to_x, to_y, age: 0.0, flight: away / TRACER_SPEED, damage: 0.0, splash: 0.0 })
+    g.shoot(zombie, r.damage, r.x, r.y)
+    g.burst(to_x, to_y, r.damage)
+    cue_once(mut g, .Shoot)
+    if opening || g.random() < 0.1 { g.noise(r.x, r.y, r.loud) }
+}
+
+/// A sound from a place that no effect stands for. The page has a list of the numbers. What comes first always finds room.
+pub fn Game.call(mut g: Game, kind: u64, x: f32, y: f32, size: f32 = 1.0) {
+    let most: u64 = if comes_first(kind) { 128 } else { 64 }
+    if g.calls.len() < most { g.calls.push((kind.to_f32(), x, y, size)) }
+}
+
+/// What the page calls the sound of a bite, and the steps between two of them on the same building or person.
+const HEARD_BITE: u64 = 14
+const BITE_EVERY: u64 = 30
+
+pub fn Game.gnaw_house(mut g: Game, b: u64) {
+    if b >= g.buildings.len() || !g.buildings[b].up || g.ticks < g.buildings[b].gnawed { return }
+    g.buildings[b].gnawed = g.ticks + BITE_EVERY
+    g.call(HEARD_BITE, g.buildings[b].mid_x(), g.buildings[b].mid_y())
+}
+
+pub fn Game.gnaw_person(mut g: Game, p: u64) {
+    if g.ticks < g.units[p].gnawed { return }
+    g.units[p].gnawed = g.ticks + BITE_EVERY
+    g.call(HEARD_BITE, g.units[p].x, g.units[p].y)
+}
+
+/// What the page calls the sound of the first boss's trick. The other four follow.
+const HEARD_BOSS: u64 = 50
+
+/// Whether a sound goes before all others: a hero's weapon, a boss's trick or a contractor's skill.
+pub fn comes_first(kind: u64) -> bool {
+    kind >= HEARD_HERO && kind < HEARD_HERO + HERO_COUNT || kind >= HEARD_BOSS && kind < HEARD_BOSS + 5 || kind == HEARD_SKILL
+}
+
+/// Sixty guns at once still make one sound per frame.
+priv fn cue_once(mut g: Game, cue: Cue) { if !g.cues.contains(cue) { g.cues.push(cue) } }
+
+// ---- Mortars ----
+
+/// The middle of the thickest bunch in reach, moved on to where it'll be when the shell lands.
+priv fn Game.thickest(g: Game, b: Building, reach: f32) -> Option<Mark> {
+    if g.herd_at.len() <= CELLS { return .None }
+    let x = b.mid_x()
+    let y = b.mid_y()
+    let nearest = b.kind.plan().min_range
+    let (aim_y, aim_x) = std.f32.sin_cos(b.aim)
+    let best: f32 = 0.0
+    let found: Option<(u64, u64)> = .None
+    let west = std.f32.max(x - reach, 0.0).to_u64()
+    let north = std.f32.max(y - reach, 0.0).to_u64()
+    let east = std.f32.min(x + reach, MAP_F - 4.0).to_u64()
+    let south = std.f32.min(y + reach, MAP_F - 4.0).to_u64()
+    let cy = north
+    while cy <= south {
+        let cx = west
+        while cx <= east {
+            let dx = cx.to_f32() + 2.0 - x
+            let dy = cy.to_f32() + 2.0 - y
+            let away = std.f32.sqrt(dx * dx + dy * dy)
+            if away >= nearest && away <= reach {
+                // Between equals it keeps to the side it already points at, or it would dither.
+                let score = g.crowd(cx, cy).to_f32() * (1.0 + 0.15 * (dx * aim_x + dy * aim_y) / away)
+                if score > best {
+                    best = score
+                    found = .Some((cx, cy))
+                }
+            }
+            cx += 2
+        }
+        cy += 2
+    }
+    let .Some(spot) = found else { return .None }
+    g.lead(b, spot.0, spot.1)
+}
+
+/// Zombies in the 4 by 4 cells south-east of a corner.
+priv fn Game.crowd(g: Game, cx: u64, cy: u64) -> u32 {
+    let n: u32 = 0
+    for row in 0..4u64 {
+        let c = cell(cx, cy + row)
+        n += g.herd_at[c + 4] - g.herd_at[c]
+    }
+    n
+}
+
+priv fn Game.lead(g: Game, b: Building, cx: u64, cy: u64) -> Option<Mark> {
+    let n: f32 = 0.0
+    let x: f32 = 0.0
+    let y: f32 = 0.0
+    let zombie: u64 = 0
+    for row in 0..4u64 {
+        let c = cell(cx, cy + row)
+        for k in g.herd_at[c]..g.herd_at[c + 4] {
+            let i = g.herd[k.to_u64()].to_u64()
+            let z = g.zombies[i]
+            if z.hp <= 0.0 { continue }
+            x += z.x + z.dx * SHELL_FLIGHT / STEP
+            y += z.y + z.dy * SHELL_FLIGHT / STEP
+            n += 1.0
+            zombie = i
+        }
+    }
+    if n == 0.0 { return .None }
+    let dx = x / n - b.mid_x()
+    let dy = y / n - b.mid_y()
+    let away = std.f32.max(std.f32.hypot(dx, dy), 0.01)
+    let short = std.f32.max(1.0, b.kind.plan().min_range / away)
+    .Some(Mark { x: b.mid_x() + dx * short, y: b.mid_y() + dy * short, zombie })
+}
+
+/// Sends a mortar shell on its way after `wait` seconds.
+pub fn Game.launch_shell(mut g: Game, x: f32, y: f32, to_x: f32, to_y: f32, wait: f32, wider: f32 = 1.0) {
+    let plan = Kind.plan(.MortarPit)
+    let damage = plan.damage * g.punch() * g.with(.Benedict, 1.15)
+    let splash = plan.splash * g.splash_bonus() * wider
+    g.shots.push(Shot { kind: .Shell, x, y, z: 1.0, to_x, to_y, age: - wait, flight: SHELL_FLIGHT, damage, splash, by: g.report.hand })
+    g.report.shots += 1
+    cue_once(mut g, .Shell)
+}
+
+pub fn Game.splash_bonus(g: Game) -> f32 { (1.0 + 0.35 * g.gift_share(.ClusterShells)) * (1.0 + 0.1 * g.rank(.BigBangs)) }
+
+// ---- Lightning ----
+
+/// Lightning into one zombie, and on from there to the next, `links` in all, but never into those spared. Answers whom it struck.
+pub fn Game.zap(mut g: Game, x: f32, y: f32, height: f32, first: u64, damage: f32, links: u64, spared: Vec<u64> = []) -> Vec<u64> {
+    let struck: Vec<u64> = []
+    let passed = spared.clone()
+    let from_x = x
+    let from_y = y
+    let from_z = height
+    let next: Option<u64> = .Some(first)
+    while next is .Some(i) {
+        let z = g.zombies[i]
+        g.effects.push(Effect { kind: .Zap, x: from_x, y: from_y, z: from_z, x2: z.x, y2: z.y, size: 1.0, life: 0.2 })
+        g.wound(i, damage, .Shock)
+        struck.push(i)
+        passed.push(i)
+        from_x = z.x
+        from_y = z.y
+        from_z = 0.7
+        next = if struck.len() < links { g.next_link(z.x, z.y, passed) } else { .None }
+    }
+    cue_once(mut g, .Zap)
+    struck
+}
+
+priv fn Game.next_link(g: Game, x: f32, y: f32, struck: Vec<u64>) -> Option<u64> {
+    let best = JUMP
+    let found: Option<u64> = .None
+    for i in herd_near(g, x, y, JUMP) {
+        let away = std.f32.hypot(g.zombies[i].x - x, g.zombies[i].y - y)
+        if away < best && !struck.contains(i) {
+            best = away
+            found = .Some(i)
+        }
+    }
+    found
+}
+
+/// The living within a radius. Only good between `sort_herd` and `bury`.
+priv fn herd_near(g: Game, x: f32, y: f32, radius: f32) -> Vec<u64> {
+    let near: Vec<u64> = []
+    if g.herd_at.len() <= CELLS { return near }
+    let west = cell_at(x - radius, y) % MAP
+    let east = cell_at(x + radius, y) % MAP
+    let north = cell_at(x, y - radius) / MAP
+    let south = cell_at(x, y + radius) / MAP
+    for cy in north..south + 1 {
+        for k in g.herd_at[cell(west, cy)]..g.herd_at[cell(east, cy) + 1] {
+            let i = g.herd[k.to_u64()].to_u64()
+            let dx = g.zombies[i].x - x
+            let dy = g.zombies[i].y - y
+            if g.zombies[i].hp > 0.0 && dx * dx + dy * dy <= radius * radius { near.push(i) }
+        }
+    }
+    near
+}
+
+// ---- What's in the air ----
+
+/// A shot keeps the spot it left from. Its age says how far along it is.
+priv fn Game.fly_shots(mut g: Game) {
+    let flying: u64 = 0
+    let before = g.shots.len()
+    for i in 0..before {
+        let s = g.shots[i]
+        s.age += STEP
+        if s.age >= s.flight {
+            g.land(s)
+            continue
+        }
+        g.shots[flying] = s
+        flying += 1
+    }
+    // What a landing shot threw out comes after them.
+    for i in before..g.shots.len() {
+        g.shots[flying] = g.shots[i]
+        flying += 1
+    }
+    g.shots.truncate(flying)
+}
+
+priv fn Game.land(mut g: Game, s: Shot) {
+    g.report.hand = s.by
+    match s.kind {
+        .Bullet => {}
+        .Frost => {
+            let cold = FROST_TIME * (1.0 + g.gift_share(.DeepFreeze)) * g.with(.JackyLou, 1.25) * (if g.leads(.JackFrost) { 1.5 } else { 1.0 })
+            g.freeze(s.to_x, s.to_y, s.splash, 0.0, cold)
+            for i in herd_near(g, s.to_x, s.to_y, s.splash) { g.wound(i, s.damage, .Frost) }
+            g.effects.push(Effect { kind: .Frost, x: s.to_x, y: s.to_y, size: s.splash, life: 0.5 })
+        }
+        .Grenade | .Cluster => {
+            g.blast(s.to_x, s.to_y, s.splash, s.damage)
+            cue_once(mut g, .Boom)
+            if s.kind == .Cluster { g.scatter(s) }
+        }
+        .Shell | .GiftBomb => {
+            g.blast(s.to_x, s.to_y, s.splash, s.damage)
+            cue_once(mut g, .Boom)
+            if s.kind == .GiftBomb { g.shake = std.f32.max(g.shake, s.damage / BOMB_DAMAGE) }
+        }
+        .Bile => g.splash_bile(s),
+    }
+}
+
+/// Three small grenades around the spot of a large one.
+priv fn Game.scatter(mut g: Game, s: Shot) {
+    let turn = g.random() * std.f32.TAU
+    for k in 0..3u64 {
+        let (sin, cos) = std.f32.sin_cos(turn + k.to_f32() * std.f32.TAU / 3.0)
+        let far = s.splash * 1.1
+        g.shots.push(Shot { kind: .Grenade, x: s.to_x, y: s.to_y, z: 0.3, to_x: s.to_x + cos * far, to_y: s.to_y + sin * far, age: 0.0, flight: 0.35,
+            damage: s.damage * 0.5, splash: s.splash * 0.75, by: s.by })
+    }
+}
+
+/// Ages the effects and drops the finished ones. In a crush the oldest go first.
+priv fn Game.age_effects(mut g: Game) {
+    let count = g.effects.len()
+    let skip = if count > MAX_EFFECTS { count - MAX_EFFECTS } else { 0 }
+    let kept: u64 = 0
+    for i in skip..count {
+        let e = g.effects[i]
+        e.age += STEP
+        if e.age >= e.life { continue }
+        g.effects[kept] = e
+        kept += 1
+    }
+    g.effects.truncate(kept)
+}
+
+priv fn Game.count_down(mut g: Game) {
+    g.rally = std.f32.max(0.0, g.rally - STEP)
+    g.bounty = std.f32.max(0.0, g.bounty - STEP)
+    g.bomb_rest = std.f32.max(0.0, g.bomb_rest - STEP)
+    g.sleigh_rest = std.f32.max(0.0, g.sleigh_rest - STEP)
+    g.shake = std.f32.max(0.0, g.shake - STEP * 1.6)
+}

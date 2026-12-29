@@ -1,0 +1,379 @@
+namespace mediajel_christmas
+
+/// An open field with HQ in the middle, plenty of money and nobody about.
+priv fn open_town() -> Game {
+    let g = Game { screen: .Playing, seed: 7 }
+    for _ in 0..CELLS {
+        g.ground.push(.Snow)
+        g.sites.push(0)
+    }
+    g.raise(.Hq, 62, 62)
+    g.cash = 5000.0
+    g
+}
+
+priv fn open_town_with(hero: Hero) -> Game {
+    let g = open_town()
+    g.units.push(Unit { role: .Lead(hero), x: 20.0, y: 20.0, hp: 100.0, full: 100.0 })
+    g
+}
+
+priv fn step_town_for(mut g: Game, seconds: f32) {
+    for _ in 0..(seconds / STEP).to_u64() { g.step_town() }
+}
+
+priv fn near(a: f32, b: f32) -> bool { (a - b).abs() < 0.05 * std.f32.max(1.0, b.abs()) }
+
+test "a raised building fills its cells and makes the swarm look again" {
+    let g = open_town()
+    g.stale = false
+    let layout = g.layout
+    let i = g.raise(.Bunkhouse, 70, 60)
+    for y in 60..62u64 {
+        for x in 70..72u64 { assert g.sites[cell(x, y)] == (i + 1).to_u16() }
+    }
+    assert g.sites[cell(72, 60)] == 0 && g.sites[cell(70, 62)] == 0
+    assert g.layout > layout
+    assert g.stale
+    assert g.buildings[i].hp == g.full_health(.Bunkhouse)
+}
+
+test "a building is found by any point inside it" {
+    let g = open_town()
+    let i = g.raise(.Accounts, 70, 60)
+    assert g.building_at(70.0, 60.0) == .Some(i)
+    assert g.building_at(71.9, 61.9) == .Some(i)
+    assert g.building_at(72.1, 61.0) is .None
+    assert g.building_at(-3.0, 61.0) is .None
+    assert g.building_at(500.0, 61.0) is .None
+}
+
+test "the slot of a building that's gone is used again" {
+    let g = open_town()
+    let i = g.raise(.Wall, 70, 60)
+    g.damage_building(i, 99999.0)
+    assert g.raise(.Generator, 80, 60) == i
+    assert g.buildings[i].kind == .Generator && g.buildings[i].up
+    assert g.sites[cell(70, 60)] == 0
+}
+
+test "placing takes the price, counts the building and sounds" {
+    let g = open_town()
+    assert g.place(.Bunkhouse, 68, 60) is .None
+    assert g.cash == 5000.0 - g.price(.Bunkhouse)
+    assert g.built == 1
+    assert g.cues.contains(.Place)
+    assert g.building_at(69.0, 61.0) is .Some(_)
+}
+
+test "a refused order changes nothing" {
+    let g = open_town()
+    g.cash = 10.0
+    assert g.place(.Bunkhouse, 68, 60) == .Some(.NoCash)
+    assert g.cash == 10.0 && g.built == 0 && g.buildings.len() == 1
+}
+
+test "nothing is built on the title screen or over a chosen gift" {
+    let g = open_town()
+    g.screen = .Title
+    assert g.refusal(.Wall, 70, 60) == .Some(.NotPlaying)
+    g.screen = .Leveling
+    assert g.refusal(.Wall, 70, 60) == .Some(.NotPlaying)
+}
+
+test "headquarters and sentries can't be ordered" {
+    let g = open_town()
+    assert g.refusal(.Hq, 70, 60) == .Some(.Locked)
+    assert g.refusal(.Sentry, 70, 60) == .Some(.Locked)
+}
+
+test "the edge of the map stays empty" {
+    let g = open_town()
+    // Outposts, so that distance isn't what refuses it.
+    g.raise(.Floodlight, 12, 12)
+    g.raise(.Floodlight, 115, 115)
+    assert g.refusal(.Wall, 9, 12) == .Some(.OffMap)
+    assert g.refusal(.Wall, 10, 11) is .None
+    assert g.refusal(.Wall, 117, 116) is .None
+    assert g.refusal(.Wall, 118, 116) == .Some(.OffMap)
+    assert g.refusal(.Bunkhouse, 117, 113) == .Some(.OffMap)
+    assert g.refusal(.Wall, 5000, 5000) == .Some(.OffMap)
+}
+
+test "only free snow and road can be built on" {
+    let g = open_town()
+    g.ground[cell(71, 61)] = .Pine
+    assert g.refusal(.Bunkhouse, 70, 60) == .Some(.Blocked)
+    g.ground[cell(71, 61)] = .Ice
+    assert g.refusal(.Bunkhouse, 70, 60) == .Some(.Blocked)
+    g.ground[cell(71, 61)] = .Road
+    assert g.refusal(.Bunkhouse, 70, 60) is .None
+    g.raise(.Wall, 70, 60)
+    assert g.refusal(.Bunkhouse, 70, 60) == .Some(.Blocked)
+}
+
+test "the town grows from its buildings, not from its walls" {
+    let g = open_town()
+    // HQ ends at cell 65, so cell 77 has 11 free cells between and cell 79 has 13.
+    assert g.refusal(.Wall, 77, 64) is .None
+    assert g.refusal(.Wall, 79, 64) == .Some(.TooFar)
+    g.raise(.Wall, 76, 64)
+    g.raise(.Gate, 76, 65)
+    assert g.refusal(.Wall, 79, 64) == .Some(.TooFar)
+    g.raise(.Floodlight, 75, 64)
+    assert g.refusal(.Wall, 79, 64) is .None
+}
+
+test "nothing is dropped on a zombie or a person" {
+    let g = open_town()
+    g.add_zombie(.Shambler, 70.5, 60.5, .Walking)
+    assert g.refusal(.Bunkhouse, 70, 60) == .Some(.ZombiesNear)
+    g.zombies[0].hp = 0.0
+    assert g.refusal(.Bunkhouse, 70, 60) is .None
+    g.units.push(Unit { role: .Guard, x: 71.5, y: 61.5, hp: 50.0, full: 50.0 })
+    assert g.refusal(.Bunkhouse, 70, 60) == .Some(.Blocked)
+}
+
+test "a bad spot is named before an empty purse" {
+    let g = open_town()
+    g.cash = 0.0
+    assert g.refusal(.Wall, 63, 63) == .Some(.Blocked)
+    assert g.refusal(.Wall, 70, 60) == .Some(.NoCash)
+}
+
+test "a building needs people to run it" {
+    let g = open_town()
+    for i in 0..5u64 { g.raise(.Generator, 70, 40 + i * 3) }
+    // 20 beds, 10 at work: room for a mortar pit's four, twice.
+    g.raise(.Accounts, 50, 50)
+    g.raise(.Accounts, 50, 53)
+    assert g.beds() - g.crew() == 2.0
+    assert g.refusal(.MortarPit, 70, 60) == .Some(.NoCrew)
+    assert g.refusal(.GunNest, 70, 60) is .None
+    assert g.refusal(.Bunkhouse, 70, 60) is .None
+}
+
+test "a guard takes a bed" {
+    let g = open_town()
+    let before = g.crew()
+    g.units.push(Unit { role: .Guard, x: 71.5, y: 61.5, hp: 50.0, full: 50.0 })
+    g.units.push(Unit { role: .Backup, x: 71.5, y: 61.5, hp: 50.0, full: 50.0 })
+    assert g.crew() == before + 1.0
+}
+
+test "a building needs power, and generators bring it" {
+    let g = open_town()
+    let spare = g.supply() - g.draw()
+    for i in 0..spare.to_u64() { g.raise(.Floodlight, 50 + i, 50) }
+    assert g.refusal(.Bunkhouse, 70, 60) == .Some(.NoPower)
+    assert g.refusal(.GunNest, 70, 60) is .None
+    assert g.place(.Generator, 73, 60) is .None
+    assert g.refusal(.Bunkhouse, 70, 60) is .None
+}
+
+test "selling gives half the price back and frees the ground" {
+    let g = open_town()
+    assert g.place(.Armory, 70, 60) is .None
+    let cash = g.cash
+    g.stale = false
+    assert g.sell(71, 61) is .None
+    assert g.cash == cash + g.price(.Armory) * 0.5
+    assert g.building_at(70.5, 60.5) is .None
+    assert g.stale
+    assert g.cues.contains(.Sell)
+    assert g.refusal(.Armory, 70, 60) is .None
+}
+
+test "headquarters isn't for sale, and neither is thin air" {
+    let g = open_town()
+    assert g.sell(63, 63) == .Some(.CantSell)
+    assert g.sell(90, 90) == .Some(.CantSell)
+    assert g.sell(9000, 90) == .Some(.CantSell)
+    g.screen = .Lost
+    assert g.sell(63, 63) == .Some(.NotPlaying)
+}
+
+test "damage wears a building down until it collapses" {
+    let g = open_town()
+    let i = g.raise(.GunNest, 70, 60)
+    g.damage_building(i, 100.0)
+    assert g.buildings[i].hp == g.full_health(.GunNest) - 100.0
+    assert g.buildings[i].quiet == 0.0
+    assert g.buildings[i].up && g.news.is_empty()
+    g.stale = false
+    let layout = g.layout
+    g.damage_building(i, 9999.0)
+    assert !g.buildings[i].up
+    assert g.sites[cell(70, 60)] == 0 && g.sites[cell(71, 61)] == 0
+    assert g.stale && g.layout > layout
+    assert g.cues.contains(.Collapse)
+    assert g.effects.len() == 1 && g.effects[0].kind == .Collapse
+    assert g.news.len() == 1
+}
+
+test "a building that's gone can't be hurt again" {
+    let g = open_town()
+    let i = g.raise(.Accounts, 70, 60)
+    g.damage_building(i, 9999.0)
+    g.damage_building(i, 9999.0)
+    g.damage_building(777, 5.0)
+    assert g.news.len() == 1
+}
+
+test "half the people in a fallen bunkhouse come back as zombies" {
+    let g = open_town()
+    let i = g.raise(.Bunkhouse, 70, 60)
+    g.damage_building(i, 9999.0)
+    let turned = Kind.plan(.Bunkhouse).beds * 0.5
+    assert g.zombies.len().to_f32() == turned
+    for z in g.zombies {
+        assert z.breed == .Turned && z.mood != .Asleep
+        assert z.x > 70.0 && z.x < 72.0 && z.y > 60.0 && z.y < 62.0
+    }
+    assert g.lost_people.to_f32() == turned
+    assert g.news[0] == "Bunkhouse lost. Four people turned."
+}
+
+test "losing headquarters loses the game" {
+    let g = open_town()
+    g.damage_building(0, 99999.0)
+    assert g.screen == .Lost
+    assert g.cues.contains(.Lose)
+}
+
+test "a breach makes the news once, not wall by wall" {
+    let g = open_town()
+    for x in 0..12u64 { g.raise(.Wall, 58 + x, 50) }
+    for i in 1..6u64 {
+        g.damage_building(i, 9999.0)
+        step_town_for(mut g, 0.5)
+    }
+    assert g.news.len() == 1
+    assert g.news[0] == "The wall is broken on the north side."
+    step_town_for(mut g, 10.0)
+    g.damage_building(8, 9999.0)
+    assert g.news.len() == 2
+}
+
+test "the town earns its income by the second" {
+    let g = open_town()
+    g.raise(.Accounts, 70, 60)
+    assert g.income() == Kind.plan(.Hq).income + Kind.plan(.Accounts).income
+    let cash = g.cash
+    step_town_for(mut g, 60.0)
+    assert near(g.cash - cash, g.income() * 60.0)
+}
+
+test "heroes and gifts raise the income" {
+    let plain = open_town()
+    let cortney = open_town_with(.Cortney)
+    assert near(cortney.income(), plain.income() * 1.2)
+    plain.gifts.push(.SecretSanta)
+    assert near(plain.income(), Kind.plan(.Hq).income * 1.3)
+    let hannah = open_town_with(.Hannah)
+    hannah.raise(.Accounts, 70, 60)
+    assert near(hannah.income(), Kind.plan(.Hq).income + Kind.plan(.Accounts).income * 1.4)
+}
+
+test "ammunition is made up to what the store holds" {
+    let g = open_town()
+    step_town_for(mut g, 20.0)
+    assert near(g.ammo, Kind.plan(.Hq).ammo * 20.0)
+    g.raise(.Armory, 70, 60)
+    assert g.ammo_store() == Kind.plan(.Hq).ammo_store + Kind.plan(.Armory).ammo_store
+    g.ammo = g.ammo_store() - 0.01
+    step_town_for(mut g, 5.0)
+    assert g.ammo == g.ammo_store()
+}
+
+test "a night crew makes half as much ammunition again" {
+    let plain = open_town()
+    let crewed = open_town()
+    crewed.gifts.push(.NightCrew)
+    step_town_for(mut plain, 30.0)
+    step_town_for(mut crewed, 30.0)
+    assert near(crewed.ammo, plain.ammo * 1.5)
+}
+
+test "a town short of people or power runs slow" {
+    let g = open_town()
+    assert g.output() == 1.0
+    for i in 0..10u64 { g.raise(.Accounts, 40 + i * 3, 50) }
+    // 40 at work for 20 beds; 20 power drawn from 12.
+    assert near(g.output(), 0.5)
+    assert near(g.income(), (Kind.plan(.Hq).income + 10.0 * Kind.plan(.Accounts).income) * 0.5)
+    for i in 0..10u64 { g.raise(.Bunkhouse, 40 + i * 3, 54) }
+    // Beds enough now, but 30 power drawn from 12.
+    assert near(g.output(), 0.4)
+}
+
+test "Ben makes defences cheaper, and only defences" {
+    let g = open_town_with(.Ben)
+    assert g.price(.TeslaTree) == 204.0
+    assert g.price(.Accounts) == Kind.plan(.Accounts).cost
+    assert g.price(.Bunkhouse) == Kind.plan(.Bunkhouse).cost
+}
+
+test "steel plate makes walls and gates stronger" {
+    let g = open_town_with(.Jake)
+    let base = Kind.plan(.Wall).health
+    g.gifts.push(.SteelPlate)
+    assert near(g.full_health(.Wall), base * 2.0)
+    assert near(g.full_health(.Gate), Kind.plan(.Gate).health * 2.0)
+    assert g.full_health(.GunNest) == Kind.plan(.GunNest).health
+}
+
+test "Sadie and bunk beds make room" {
+    let g = open_town_with(.Sadie)
+    g.raise(.Bunkhouse, 70, 60)
+    let plain = Kind.plan(.Hq).beds + Kind.plan(.Bunkhouse).beds
+    assert g.beds() == plain + 12.0
+    g.gifts.push(.BunkBeds)
+    assert g.beds() == plain + 14.0
+}
+
+test "Dana gets half as much power again" {
+    let g = open_town_with(.Dana)
+    g.raise(.Generator, 70, 60)
+    assert near(g.supply(), (Kind.plan(.Hq).supply + Kind.plan(.Generator).supply) * 1.5)
+}
+
+test "a building left alone mends by day, and not at night" {
+    let g = open_town()
+    let i = g.raise(.GunNest, 70, 60)
+    g.damage_building(i, 200.0)
+    let hurt = g.buildings[i].hp
+    step_town_for(mut g, 8.0)
+    assert g.buildings[i].hp == hurt
+    step_town_for(mut g, 4.0)
+    assert g.buildings[i].hp > hurt
+    g.time = DUSK + 1.0
+    let at_dusk = g.buildings[i].hp
+    step_town_for(mut g, 5.0)
+    assert g.buildings[i].hp == at_dusk
+    g.time = 0.0
+    step_town_for(mut g, 200.0)
+    assert g.buildings[i].hp == g.full_health(.GunNest)
+}
+
+test "Megan keeps the repairs going at night" {
+    let g = open_town_with(.Megan)
+    let i = g.raise(.GunNest, 70, 60)
+    g.damage_building(i, 200.0)
+    g.time = DUSK + 1.0
+    let hurt = g.buildings[i].hp
+    step_town_for(mut g, 15.0)
+    assert g.buildings[i].hp > hurt
+}
+
+test "a sentry packs up when its time is over, without a fuss" {
+    let g = open_town()
+    let i = g.raise(.Sentry, 70, 60)
+    step_town_for(mut g, 39.0)
+    assert g.buildings[i].up
+    g.stale = false
+    step_town_for(mut g, 2.0)
+    assert !g.buildings[i].up
+    assert g.sites[cell(70, 60)] == 0
+    assert g.stale && g.news.is_empty()
+}

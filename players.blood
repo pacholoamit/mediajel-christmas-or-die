@@ -1,0 +1,76 @@
+/// Who plays, whether they're here, and how well they did.
+namespace mediajel_christmas
+
+pub const MOST_PLAYERS: u64 = 6
+/// What each player after the first adds: to the experience a level takes, and to the ranks there are for the town.
+const LEVEL_SHARE: f32 = 0.5
+const EXTRA_RANKS: u64 = 1
+
+/// Somebody at a keyboard, who leads one hero.
+@derive(Hash)
+pub struct Player {
+    pub hero: Hero
+    /// The contractors who come along.
+    pub mates: Vec<Mate> = []
+    /// False while they're away. Their hero stays and nobody waits for them.
+    pub here: bool = true
+    /// How often they took each upgrade for their hero, by its index. Empty until the first one.
+    pub ranks: Vec<u64> = []
+    /// The cards they may still pick from: three for the town, three for their hero.
+    pub options: Vec<Pick> = []
+    pub tally: Tally = Tally {}
+}
+
+/// Players as the page sends them, four bytes each: the hero, then up to three contractors, 255 for an empty place.
+/// Nobody at all when there are none, more than six, or when somebody is unknown or wanted twice.
+pub fn read_teams(teams: [u8]) -> Vec<Player> {
+    let players: Vec<Player> = []
+    if teams.len() % 4 != 0 || teams.len() / 4 > MOST_PLAYERS { return players }
+    for i in 0..teams.len() / 4 {
+        let who = teams[i * 4].to_u64()
+        if who >= HERO_COUNT || players.any({ p => p.hero.index() == who }) { return [] }
+        let mates: Vec<Mate> = []
+        for k in i * 4 + 1..i * 4 + 4 {
+            let mate = teams[k].to_u64()
+            if mate == 255 { continue }
+            if mate >= MATE_COUNT || mates.contains(mate_at(mate)) || players.any({ p => p.mates.contains(mate_at(mate)) }) { return [] }
+            mates.push(mate_at(mate))
+        }
+        players.push(Player { hero: hero_at(who), mates })
+    }
+    players
+}
+
+/// How many play besides the first.
+pub fn Game.others(g: Game) -> u64 { std.num.max(g.players.len(), 1) - 1 }
+
+/// One step for everybody. While cards are on the table, only the time left to pick runs.
+pub fn Game.tick(mut g: Game) {
+    match g.screen {
+        .Playing => g.step(),
+        .Leveling => {
+            g.ticks += 1
+            g.wait_for_choice()
+        }
+        .Title | .Lost => {}
+    }
+}
+
+// ---- Coming and going ----
+
+/// Their hero stays and still shoots. Nobody waits for them.
+pub fn Game.leave(mut g: Game, player: u64) {
+    g.pick_for(player)
+    g.players[player].here = false
+    g.close_choice()
+}
+
+pub fn Game.come_back(mut g: Game, player: u64) { g.players[player].here = true }
+
+// ---- The score ----
+
+/// What's left of HQ, 0 to 1.
+pub fn Game.hq_share(g: Game) -> f32 {
+    if g.buildings.is_empty() { return 0.0 }
+    std.f32.clamp(g.buildings[0].hp / g.full_health(.Hq), 0.0, 1.0)
+}

@@ -1,0 +1,68 @@
+/// Contractors: they come along with a hero, shoot, help the whole town in one way, and have one skill each.
+namespace mediajel_christmas
+
+@derive(Copy, Eq, Hash)
+pub enum Mate {
+    Pacholo, Sean, Cherry, JohnJoseph, Royce, Verdel, Kim, Kai, Robert, Nerisa, Tim, Benedict, Ramzel, JackyLou, Cleo,
+    Dorothy, JC, Russell, Mart, Ramon, Lal,
+}
+
+pub const MATE_COUNT: u64 = 21
+const MATES: [Mate; 21] = [
+    .Pacholo, .Sean, .Cherry, .JohnJoseph, .Royce, .Verdel, .Kim, .Kai, .Robert, .Nerisa, .Tim, .Benedict, .Ramzel, .JackyLou, .Cleo,
+    .Dorothy, .JC, .Russell, .Mart, .Ramon, .Lal,
+]
+
+const MATE_HEALTH: f32 = 160.0
+/// How far a contractor may be from their hero before they come after them, and how often they look, in steps.
+const LEASH: f32 = 5.0
+const LEASH_CHECK: u64 = 20
+
+pub fn mate_at(i: u64) -> Mate { MATES[i] }
+
+pub fn Mate.index(m: Mate) -> u64 {
+    for i in 0..MATE_COUNT { if MATES[i] == m { return i } }
+    0
+}
+
+/// Whether anybody brought this contractor. Their help counts for everybody, even while they're knocked out.
+pub fn Game.hired(g: Game, m: Mate) -> bool { g.players.any({ p => p.mates.contains(m) }) }
+
+/// `share` for as long as this contractor is in the game, otherwise 1.
+pub fn Game.with(g: Game, m: Mate, share: f32) -> f32 { if g.hired(m) { share } else { 1.0 } }
+
+/// Whether a player's own hero has this contractor beside them.
+pub fn Game.has_mate(g: Game, player: u64, m: Mate) -> bool { player < g.players.len() && g.players[player].mates.contains(m) }
+
+/// How much better a player's contractors are for having a good crew chief.
+pub fn Game.crew_chief(g: Game, player: u64) -> f32 { 1.0 + 0.2 * g.rank(.CrewChief, player) }
+
+/// Everybody a player brings, side by side in front of headquarters.
+pub fn Game.bring_team(mut g: Game, player: u64) {
+    let x = 62.5 + 1.5 * player.to_f32()
+    if g.players[player].hero.is_legend() { for _ in 0..g.most(.Weapon) { g.learn(.Weapon, player) } }
+    g.add_unit(.Lead(g.players[player].hero), x, 67.0, player)
+    let mates = g.players[player].mates.clone()
+    for k in 0..mates.len() { g.add_unit(.Mate(mates[k]), x - 0.5 + 0.5 * k.to_f32(), 68.2 + 0.6 * (k % 2).to_f32(), player) }
+}
+
+/// A contractor who has lost their hero goes after them.
+pub fn Game.follow(mut g: Game, i: u64) {
+    let u = g.units[i]
+    if u.route is .Some(_) || (g.ticks + i) % LEASH_CHECK != 0 { return }
+    let .Some(k) = g.lead_of(u.owner) else { return }
+    let hero = g.units[k]
+    if std.f32.hypot(hero.x - u.x, hero.y - u.y) > LEASH { let _ = g.dispatch([i], hero.x, hero.y) }
+}
+
+/// For the page, eight numbers each: who, whose, share of health, rest, full rest, knocked out, and where they are.
+pub fn mate_numbers(g: Game) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for u in g.units {
+        let .Mate(m) = u.role else { continue }
+        for n in [m.index().to_f32(), u.owner.to_f32(), std.f32.max(u.hp, 0.0) / u.full, u.rest, g.skill_rest(u.owner, m), flag(u.out), u.x, u.y] {
+            out.push(n)
+        }
+    }
+    out
+}

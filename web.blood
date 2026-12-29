@@ -1,0 +1,273 @@
+/// The functions the page calls. Orders answer 0 for done, or the number of the reason why not.
+namespace mediajel_christmas
+
+/// Copies as much of `from` as fits, and answers how much that was.
+priv fn lend<T: std.Copy>(from: [T], mut to: [T]) -> u32 {
+    let n = std.num.min(from.len(), to.len())
+    for i in 0..n { to[i] = from[i] }
+    n.to_u32()
+}
+
+priv fn answer(r: Option<Refusal>) -> u32 { if r is .Some(why) { why.index().to_u32() } else { 0 } }
+
+@export("mj_new")
+pub fn mj_new(seed: u32) -> u64 { std.hot.box_new(Stage.new(seed.to_u64())) }
+
+@export("mj_title")
+pub fn mj_title(h: u64) { std.hot.with_box_mut<Stage, ()>(h) { s => s.show_title() } }
+
+/// `teams` has four bytes for each player: their hero, then up to three contractors, 255 for an empty place. `me` is the
+/// player in front of this page. `difficulty` is 0 for easy to 4 for all hands. Answers 0, or 1 when nobody can play like that: then nothing happens.
+@export("mj_start")
+pub fn mj_start(h: u64, seed: u32, teams: [u8], me: u32, difficulty: u32) -> u32 {
+    let players = read_teams(teams)
+    if players.is_empty() || difficulty > 4 { return 1 }
+    let s = std.hot.box_take<Stage>(h)
+    s.start(seed.to_u64(), move players, me.to_u64(), difficulty.to_u64())
+    std.hot.box_put(h, move s)
+    0
+}
+
+// ---- Time ----
+
+/// One step of the rules, also while a choice is open.
+@export("mj_tick")
+pub fn mj_tick(h: u64) { std.hot.with_box_mut<Stage, ()>(h) { s => s.tick() } }
+
+/// How far the next picture is between the last step and the next one, 0 to 1.
+@export("mj_blend")
+pub fn mj_blend(h: u64, part: f32) { std.hot.with_box_mut<Stage, ()>(h) { s => s.game.spare = std.f32.clamp(part, 0.0, 1.0) * STEP } }
+
+/// Time for the title, the music and the tracks in the snow. It never moves a game on.
+@export("mj_frame")
+pub fn mj_frame(h: u64, seconds: f32) { std.hot.with_box_mut<Stage, ()>(h) { s => s.frame(seconds) } }
+
+/// What the camera looks at, and how far around it anything can be seen.
+@export("mj_look")
+pub fn mj_look(h: u64, x: f32, y: f32, reach: f32) {
+    std.hot.with_box_mut<Stage, ()>(h) { s =>
+        s.view.eye_x = x
+        s.view.eye_y = y
+        s.view.reach = std.f32.clamp(reach, 5.0, 300.0)
+    }
+}
+
+// ---- What to draw and play ----
+
+@export("mj_instances")
+pub fn mj_instances(h: u64, mut out: [f32], mut counts: [f32]) -> u32 {
+    let s = std.hot.box_take<Stage>(h)
+    s.view.draw(s.game)
+    let at: u64 = 0
+    for mesh in 0..std.num.min(counts.len(), MESH_COUNT) {
+        let rack: [f32] = s.view.racks[mesh]
+        let room = (out.len() - at) / INSTANCE_SIZE * INSTANCE_SIZE
+        let n = std.num.min(rack.len(), room)
+        for i in 0..n { out[at + i] = rack[i] }
+        counts[mesh] = (n / INSTANCE_SIZE).to_f32()
+        at += n
+    }
+    std.hot.box_put(h, move s)
+    (at / INSTANCE_SIZE).to_u32()
+}
+
+@export("mj_sprites")
+pub fn mj_sprites(h: u64, mut out: [f32]) -> u32 {
+    let s = std.hot.box_take<Stage>(h)
+    let n = lend(s.view.sprites, mut out)
+    std.hot.box_put(h, move s)
+    n / 12
+}
+
+@export("mj_lights")
+pub fn mj_lights(h: u64, mut out: [f32]) -> u32 {
+    let s = std.hot.box_take<Stage>(h)
+    let n = lend(s.view.lights, mut out)
+    std.hot.box_put(h, move s)
+    n / 7
+}
+
+@export("mj_stains")
+pub fn mj_stains(h: u64, mut out: [f32]) -> u32 {
+    let flat = std.hot.with_box_mut<Stage, Vec<f32>>(h) { s =>
+        let flat: Vec<f32> = []
+        for m in s.stains { for n in [m.x, m.y, m.size, m.kind] { flat.push(n) } }
+        s.stains.clear()
+        flat
+    }
+    lend(flat, mut out) / 4
+}
+
+@export("mj_ground")
+pub fn mj_ground(h: u64, mut out: [u8]) -> u32 {
+    let s = std.hot.box_take<Stage>(h)
+    let changed = s.view.write_ground(s.game, mut out)
+    std.hot.box_put(h, move s)
+    changed
+}
+
+@export("mj_lightmap")
+pub fn mj_lightmap(h: u64, mut out: [u8]) -> u32 {
+    let s = std.hot.box_take<Stage>(h)
+    let changed = s.view.write_light(s.game, mut out)
+    std.hot.box_put(h, move s)
+    changed
+}
+
+/// 1 for every cell where something may be built. Answers 0 and writes nothing while that stays the same.
+@export("mj_buildable")
+pub fn mj_buildable(h: u64, mut out: [u8]) -> u32 {
+    let s = std.hot.box_take<Stage>(h)
+    let changed = s.view.write_buildable(s.game, mut out)
+    std.hot.box_put(h, move s)
+    changed
+}
+
+@export("mj_minimap")
+pub fn mj_minimap(h: u64, mut out: [u8]) -> u32 {
+    let s = std.hot.box_take<Stage>(h)
+    let done = write_minimap(s.game, mut out)
+    std.hot.box_put(h, move s)
+    done
+}
+
+@export("mj_stats")
+pub fn mj_stats(h: u64, mut out: [f32]) -> u32 { lend(std.hot.with_box_mut<Stage, Vec<f32>>(h) { s => s.stats() }, mut out) }
+
+/// Twelve numbers for each player. Answers how many players there are.
+@export("mj_players")
+pub fn mj_players(h: u64, mut out: [f32]) -> u32 { lend(std.hot.with_box_mut<Stage, Vec<f32>>(h) { s => player_numbers(s.game) }, mut out) / 12 }
+
+/// The statistics: how far the game got, night by night, and who did what. `report_numbers` says what's where. Answers
+/// how many numbers were written.
+@export("mj_report")
+pub fn mj_report(h: u64, mut out: [f32]) -> u32 { lend(std.hot.with_box_mut<Stage, Vec<f32>>(h) { s => report_numbers(s.game) }, mut out) }
+
+/// Five numbers for each of the five nights ahead. Answers how many nights.
+@export("mj_forecast")
+pub fn mj_forecast(h: u64, mut out: [f32]) -> u32 { lend(std.hot.with_box_mut<Stage, Vec<f32>>(h) { s => forecast_numbers(s.game) }, mut out) / 5 }
+
+/// Eight numbers for each contractor in the game. Answers how many there are.
+@export("mj_mates")
+pub fn mj_mates(h: u64, mut out: [f32]) -> u32 { lend(std.hot.with_box_mut<Stage, Vec<f32>>(h) { s => mate_numbers(s.game) }, mut out) / 8 }
+
+@export("mj_result")
+pub fn mj_result(h: u64, mut out: [f32]) -> u32 { lend(std.hot.with_box_mut<Stage, [f32; 6]>(h) { s => result_numbers(s.game) }, mut out) }
+
+/// Two copies of a game that answer differently have drifted apart.
+@export("mj_hash")
+pub fn mj_hash(h: u64) -> u32 { std.hot.with_box_mut<Stage, u32>(h) { s => s.game.fingerprint() } }
+
+@export("mj_tones")
+pub fn mj_tones(h: u64, mut out: [f32]) -> u32 {
+    let flat = std.hot.with_box_mut<Stage, Vec<f32>>(h) { s =>
+        let flat: Vec<f32> = []
+        for t in s.tones { for n in [t.wave.number(), t.from, t.to, t.len, t.gain, t.wait] { flat.push(n) } }
+        s.tones.clear()
+        flat
+    }
+    lend(flat, mut out)
+}
+
+@export("mj_cues")
+pub fn mj_cues(h: u64, mut out: [f32]) -> u32 {
+    let flat = std.hot.with_box_mut<Stage, Vec<f32>>(h) { s =>
+        let flat: Vec<f32> = [c.index().to_f32() for c in s.cues]
+        s.cues.clear()
+        flat
+    }
+    lend(flat, mut out)
+}
+
+/// Where something happened since the last time: kind of effect, x, y and size. Answers how many.
+@export("mj_heard")
+pub fn mj_heard(h: u64, mut out: [f32]) -> u32 {
+    lend(std.hot.with_box_mut<Stage, Vec<f32>>(h) { s => s.take_heard() }, mut out) / 4
+}
+
+/// Cues the page plays by itself, one bit each. They're left out of the tones.
+@export("mj_own_cues")
+pub fn mj_own_cues(h: u64, mask: u32) { std.hot.with_box_mut<Stage, ()>(h) { s => s.own = mask.to_u64() } }
+
+@export("mj_text")
+pub fn mj_text(h: u64, what: u32, i: u32, mut out: [u8]) -> u32 {
+    let words = std.hot.with_box_mut<Stage, str>(h) { s => s.text(what, i.to_u64()) }
+    lend(std.bytes.of_str(words), mut out)
+}
+
+pub fn Stage.text(mut s: Stage, what: u32, i: u64) -> str {
+    match what {
+        0 => catalogue(s.game),
+        1 => refusal_words(i),
+        2 => {
+            let (name, does) = gift_at(i).words()
+            "$name\t$does"
+        }
+        3 => if i < HERO_COUNT { hero_line(hero_at(i)) } else { "" },
+        4 => s.game.news.remove(0) ?? "",
+        5 => building_line(s.game, i),
+        6 => order_lines(s.game),
+        8 => card_line(s.game, i, s.view.me),
+        9 => breed_line(i),
+        10 => mate_line(i),
+        11 => combo_line(i),
+        12 => source_line(i),
+        _ => s.game.status(),
+    }
+}
+
+// ---- The pointer and the selection: this page only, never the game ----
+
+@export("mj_hover")
+pub fn mj_hover(h: u64, mode: u32, which: u32, x: f32, y: f32) {
+    std.hot.with_box_mut<Stage, ()>(h) { s =>
+        s.view.at_x = std.f32.clamp(x, 0.0, MAP_F - 0.01)
+        s.view.at_y = std.f32.clamp(y, 0.0, MAP_F - 0.01)
+        s.view.aim = match mode {
+            1 => .Build(kind_at(which.to_u64())),
+            2 => .Strike(if which == 0 { .GiftBomb } else { .SleighRun }),
+            3 => .Ability,
+            4 => .Sell,
+            5 => if which.to_u64() < MATE_COUNT { .Skill(mate_at(which.to_u64())) } else { .Nothing },
+            _ => .Nothing,
+        }
+    }
+}
+
+/// Selects my own people in a box and answers how many are selected now.
+@export("mj_select")
+pub fn mj_select(h: u64, x0: f32, y0: f32, x1: f32, y1: f32, add: bool) -> u32 {
+    std.hot.with_box_mut<Stage, u64>(h) { s => s.select_box(x0, y0, x1, y1, add) }.to_u32()
+}
+
+@export("mj_select_hero")
+pub fn mj_select_hero(h: u64) { std.hot.with_box_mut<Stage, ()>(h) { s => s.select_hero() } }
+
+/// The ids of whoever is selected, for an order to send them. Answers how many.
+@export("mj_selected")
+pub fn mj_selected(h: u64, mut out: [u32]) -> u32 { lend(std.hot.with_box_mut<Stage, Vec<u32>>(h) { s => s.view.picked.clone() }, mut out) }
+
+@export("mj_inspect")
+pub fn mj_inspect(h: u64, x: f32, y: f32) { if on_map(x, y) { std.hot.with_box_mut<Stage, ()>(h) { s => s.inspect(x, y) } } }
+
+// ---- Orders ----
+
+/// The only way to change a game. The kinds are in orders.blood.
+@export("mj_order")
+pub fn mj_order(h: u64, player: u32, kind: u32, which: u32, x: f32, y: f32, ids: [u32]) -> u32 {
+    let o = Order { player: player.to_u64(), kind, which: which.to_u64(), x, y, ids: ids.to_vec() }
+    let s = std.hot.box_take<Stage>(h)
+    let refusal = s.game.carry_out(o)
+    std.hot.box_put(h, move s)
+    answer(refusal)
+}
+
+/// What `mj_order` would answer now. Nothing happens.
+@export("mj_try")
+pub fn mj_try(h: u64, player: u32, kind: u32, which: u32, x: f32, y: f32, ids: [u32]) -> u32 {
+    let o = Order { player: player.to_u64(), kind, which: which.to_u64(), x, y, ids: ids.to_vec() }
+    let s = std.hot.box_take<Stage>(h)
+    let refusal = s.game.would_refuse(o)
+    std.hot.box_put(h, move s)
+    answer(refusal)
+}

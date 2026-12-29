@@ -1,0 +1,331 @@
+/// The days before a Christmas that never comes: dawns, dusks, the swarm walking on, and the gifts in between.
+namespace mediajel_christmas
+
+const START_CASH: f32 = 600.0
+const START_AMMO: f32 = 150.0
+const JAKE_BONUS: f32 = 400.0
+/// More steps than this in one call and time slips instead of racing to catch up.
+const MAX_STEPS: u64 = 8
+/// Seconds over which a small swarm gets to town, and a full one, counted from the first of them.
+const NIGHT_SPREAD: f32 = 20.0
+const LONG_SPREAD: f32 = 38.0
+/// A big swarm comes in waves, with this share of the time between them quiet.
+const WAVES: u64 = 4
+const LULL: f32 = 0.3
+const BIG: u64 = 1500
+/// Never more than this many in the valley. The others wait at its edge.
+pub const MOST_ALIVE: u64 = 6000
+/// Nights that are worth a celebration: the seventh, and every fifth after it.
+const EVE: u64 = 7
+const MILESTONE_EVERY: u64 = 5
+
+// ---- Beginnings ----
+
+pub fn Game.new(seed: u64) -> Game {
+    let g = Game { screen: .Title, seed }
+    g.grow_valley()
+    g
+}
+
+/// Starts a game in a new valley, with a hero for each player. Only the random seed and the animation clock carry on.
+pub fn Game.start(mut g: Game, move players: Vec<Player>, difficulty: u64 = 1) {
+    calendar_clear(mut g, .Playing)
+    g.raise(.Hq, 62, 62)
+    g.players = move players
+    g.difficulty = difficulty
+    for i in 0..g.players.len() { g.bring_team(i) }
+    g.buildings[0].hp = g.full_health(.Hq)
+    g.cash = START_CASH + (if g.leads(.Jake) { JAKE_BONUS } else { 0.0 })
+    g.ammo = START_AMMO
+    g.foes.fate = g.seed
+    g.break_dawn()
+}
+
+priv fn calendar_clear(mut g: Game, screen: Screen) {
+    let wall = g.wall
+    g = Game.new(g.seed)
+    g.wall = wall
+    g.screen = screen
+}
+
+// ---- The clock ----
+
+/// Runs whole steps for the time that has passed. The animation clock always runs.
+pub fn Game.advance(mut g: Game, seconds: f32) {
+    g.wall += seconds
+    if !g.runs() { return }
+    g.spare = std.f32.min(g.spare + seconds, STEP * MAX_STEPS.to_f32())
+    while g.spare >= STEP && g.runs() {
+        g.spare -= STEP
+        g.step()
+    }
+}
+
+priv fn Game.runs(g: Game) -> bool { g.screen == .Playing || g.screen == .Title }
+
+pub fn Game.step(mut g: Game) {
+    g.ticks += 1
+    let screen = g.screen
+    if screen == .Title { calendar_hold_title(mut g) } else { g.step_day() }
+    if g.screen != screen { return }
+    g.refresh_hunt()
+    g.sort_herd()
+    g.step_horde()
+    g.step_people()
+    g.step_guns()
+    g.step_town()
+    g.bury()
+    g.check_level()
+}
+
+pub fn Game.is_night(g: Game) -> bool { g.time >= DUSK }
+
+priv fn Game.step_day(mut g: Game) {
+    let was_night = g.is_night()
+    if g.holds_dark() { g.foes.late += STEP } else { g.time += STEP }
+    if g.is_night() && !was_night { g.fall_dusk() }
+    g.muster()
+    g.release_arrivals()
+    g.watch_night()
+    if g.time >= DAY_LEN { g.turn_page() }
+}
+
+priv fn Game.turn_page(mut g: Game) {
+    g.close_day()
+    g.day += 1
+    g.time = 0.0
+    g.wake_heroes()
+    if g.terms().mends { g.buildings[0].hp = g.full_health(.Hq) }
+    g.break_dawn()
+    if is_milestone(g.day) { g.celebrate() }
+    g.deal_cards()
+}
+
+pub fn is_milestone(held: u64) -> bool { held >= EVE && (held - EVE) % MILESTONE_EVERY == 0 }
+
+priv fn Game.celebrate(mut g: Game) {
+    g.cues.push(.Win)
+    g.news.push(if g.day == EVE { "You held Christmas Eve. Christmas doesn't come. They do." } else { "You held ${g.day} nights." })
+}
+
+/// Announces tonight's swarm.
+priv fn Game.break_dawn(mut g: Game) {
+    let night = g.night(g.day + 1)
+    g.side = night.side
+    g.book_night(night)
+    g.cues.push(.Dawn)
+    g.news.push("Day ${night.number}, ${date_of(night.number)} December. ${night.total} are coming from ${night.from_words()} tonight.")
+    for boss in night.bosses {
+        let (name, does, _) = boss.words()
+        g.news.push("$name comes with them. $does")
+    }
+}
+
+priv fn Game.fall_dusk(mut g: Game) {
+    g.cues.push(.Dusk)
+    g.cues.push(.Horn)
+    g.news.push("Dusk. Here they come, from ${g.night(g.day + 1).from_words()}.")
+}
+
+pub fn Game.random_below(mut g: Game, n: u64) -> u64 { std.num.min((g.random() * n.to_f32()).to_u64(), n - 1) }
+
+// ---- The swarm ----
+
+/// Books everyone who comes tonight, the last of them first, so that the next one is always at the end.
+/// Whoever is still on the way from the night before keeps coming.
+priv fn Game.book_night(mut g: Game, night: Night) {
+    let late = move g.arrivals
+    g.arrivals = []
+    let sides = [side_at(i) for i in 0..4 if night.comes_from(side_at(i))]
+    let crowd = calendar_crowd(mut g, night)
+    g.tonight = crowd.len()
+    g.foes.health = night.health
+    g.foes.pace = night.pace
+    g.foes.rank = night.rank
+    g.foes.mustered = false
+    g.foes.dawn = .Away
+    g.foes.late = 0.0
+    let i = crowd.len()
+    while i > 0 {
+        i -= 1
+        let share = i.to_f32() / crowd.len().to_f32()
+        let side = if crowd[i].is_boss() { night.side } else { sides[g.random_below(sides.len())] }
+        g.arrivals.push(Arrival { at: DUSK + FIRST_THERE + calendar_time(share, crowd.len()), breed: crowd[i], side })
+    }
+    for a in late { g.arrivals.push(Arrival { at: 0.0, ..a }) }
+}
+
+/// Seconds after the first of them for somebody this far down the queue, 0 to 1.
+priv fn calendar_time(share: f32, total: u64) -> f32 {
+    let spread = NIGHT_SPREAD + (LONG_SPREAD - NIGHT_SPREAD) * total.to_f32() / SWARM_MOST
+    if total < BIG { return share * spread }
+    let along = share * WAVES.to_f32()
+    let wave = along.floor()
+    let gap = spread / WAVES.to_f32()
+    wave * gap + (along - wave) * gap * (1.0 - LULL)
+}
+
+/// Tonight's queue, well mixed, with the boss in its middle.
+priv fn calendar_crowd(mut g: Game, night: Night) -> Vec<Breed> {
+    let crowd: Vec<Breed> = []
+    for i in 0..BREED_COUNT { for _ in 0..night.count(breed_at(i)) { crowd.push(breed_at(i)) } }
+    let i = crowd.len()
+    while i > 1 {
+        i -= 1
+        crowd.swap(i, g.random_below(i + 1))
+    }
+    let middle = crowd.len() / 2
+    let whole: Vec<Breed> = []
+    for k in 0..crowd.len() {
+        if k == middle { for boss in night.bosses { whole.push(boss) } }
+        whole.push(crowd[k])
+    }
+    whole
+}
+
+/// A free spot just inside one side of the map.
+priv fn calendar_edge_spot(mut g: Game, side: Side) -> (f32, f32) {
+    let spot = (HQ_MID, HQ_MID)
+    for _ in 0..20u64 {
+        let along = 8.0 + g.random() * (MAP_F - 16.0)
+        let deep = 1.0 + g.random() * 2.5
+        spot = match side {
+            .North => (along, deep),
+            .East => (MAP_F - deep, along),
+            .South => (along, MAP_F - deep),
+            .West => (deep, along),
+        }
+        if !g.ground[cell_at(spot.0, spot.1)].blocks() { break }
+    }
+    spot
+}
+
+/// Those still to arrive, and those on their feet in the valley.
+pub fn Game.left_tonight(g: Game) -> u64 {
+    let n = g.arrivals.len()
+    for z in g.zombies { if z.hp > 0.0 && z.mood != .Asleep { n += 1 } }
+    n
+}
+
+// ---- The scene behind the title ----
+
+const TITLE_CROWD: u64 = 1200
+/// Newcomers per step while the crowd is thin.
+const TITLE_STREAM: u64 = 3
+/// Seconds until something that fell stands again, and the share of health everything gets back per second.
+const TITLE_REBUILD: f32 = 5.0
+const TITLE_MEND: f32 = 0.03
+
+/// Half the width of the fort, and how far its cut corners reach, from the middle of headquarters.
+const FORT_HALF: f32 = 17.0
+const FORT_CORNER: f32 = 27.0
+
+/// Everything inside the walls: what, and its north-west cell.
+const FORT: [(Kind, u64, u64); 57] = [
+    // Behind the north wall, then south, west and east. The roads to the gates stay free.
+    (.GunNest, 60, 49), (.GunNest, 66, 49), (.TeslaTree, 57, 49), (.FrostCannon, 69, 49), (.GunNest, 54, 51), (.GunNest, 73, 51),
+    (.GunNest, 60, 77), (.GunNest, 66, 77), (.FrostCannon, 57, 77), (.TeslaTree, 69, 77), (.GunNest, 54, 75), (.GunNest, 73, 75),
+    (.GunNest, 49, 60), (.GunNest, 49, 66), (.FrostCannon, 49, 57), (.TeslaTree, 49, 69), (.GunNest, 51, 54), (.GunNest, 51, 73),
+    (.GunNest, 77, 60), (.GunNest, 77, 66), (.TeslaTree, 77, 57), (.FrostCannon, 77, 69), (.GunNest, 75, 54), (.GunNest, 75, 73),
+    (.MortarPit, 58, 58), (.MortarPit, 68, 58), (.MortarPit, 58, 68), (.MortarPit, 68, 68),
+    (.Bunkhouse, 53, 61), (.Bunkhouse, 53, 65), (.Bunkhouse, 56, 61), (.Bunkhouse, 56, 65), (.Bunkhouse, 54, 57), (.Bunkhouse, 54, 69),
+    (.Bunkhouse, 72, 57), (.Bunkhouse, 72, 69), (.Bunkhouse, 57, 54), (.Bunkhouse, 57, 72),
+    (.Accounts, 70, 61), (.Accounts, 73, 61), (.Armory, 60, 54), (.Armory, 66, 72),
+    (.Generator, 70, 65), (.Generator, 73, 65), (.Generator, 60, 72), (.Generator, 66, 54), (.Generator, 69, 54), (.Generator, 69, 72),
+    (.Floodlight, 62, 50), (.Floodlight, 65, 77), (.Floodlight, 50, 62), (.Floodlight, 77, 65),
+    (.Floodlight, 53, 53), (.Floodlight, 74, 53), (.Floodlight, 53, 74), (.Floodlight, 74, 74), (.Floodlight, 62, 59),
+]
+
+pub fn Game.show_off(mut g: Game) {
+    calendar_clear(mut g, .Title)
+    g.day = EVE - 1
+    g.time = DUSK + 25.0
+    title_clear_ground(mut g)
+    g.raise(.Hq, 62, 62)
+    title_raise_walls(mut g)
+    for (kind, x, y) in FORT { g.raise(kind, x, y) }
+    g.add_unit(.Lead(.Jake), 64.0, 52.5)
+    g.add_unit(.Lead(.Dana), 52.5, 64.0)
+    g.add_unit(.Lead(.Megan), 64.0, 74.5)
+    g.ammo = g.ammo_store()
+    for _ in 0..TITLE_CROWD { title_add_zombie(mut g, 27.0, 58.0) }
+}
+
+/// Whether a cell lies within the walls: a square with its corners cut.
+priv fn title_inside(x: u64, y: u64) -> bool {
+    let dx = (x.to_f32() + 0.5 - HQ_MID).abs()
+    let dy = (y.to_f32() + 0.5 - HQ_MID).abs()
+    std.f32.max(dx, dy) < FORT_HALF && dx + dy < FORT_CORNER
+}
+
+/// Fells the trees in the fort and a strip around it.
+priv fn title_clear_ground(mut g: Game) {
+    for y in 44..84u64 {
+        for x in 44..84u64 {
+            let ground = g.ground[cell(x, y)]
+            if ground.blocks() || ground == .Ice { g.ground[cell(x, y)] = .Snow }
+        }
+    }
+}
+
+/// A wall on every inside cell that touches the outside, with a double gate in the middle of each side.
+priv fn title_raise_walls(mut g: Game) {
+    for y in 46..82u64 {
+        for x in 46..82u64 {
+            if !title_inside(x, y) || !title_on_rim(x, y) { continue }
+            let in_road = x == 63 || x == 64 || y == 63 || y == 64
+            g.raise(if in_road { .Gate } else { .Wall }, x, y)
+        }
+    }
+}
+
+priv fn title_on_rim(x: u64, y: u64) -> bool {
+    for ny in y - 1..y + 2 {
+        for nx in x - 1..x + 2 { if !title_inside(nx, ny) { return true } }
+    }
+    false
+}
+
+/// Somebody new on free ground, between two distances from headquarters.
+priv fn title_add_zombie(mut g: Game, from: f32, to: f32) {
+    for _ in 0..8u64 {
+        let angle = g.random() * std.f32.TAU
+        let far = from + g.random() * (to - from)
+        let x = HQ_MID + far * angle.cos()
+        let y = HQ_MID + far * angle.sin()
+        if g.ground[cell_at(x, y)].blocks() { continue }
+        let roll = g.random()
+        let breed: Breed = if roll < 0.18 { .Runner } else if roll < 0.2 { .Brute } else { .Shambler }
+        return g.add_zombie(breed, x, y, .Walking)
+    }
+}
+
+/// Keeps the night going for as long as somebody watches: the swarm refills, the town is put back up.
+priv fn calendar_hold_title(mut g: Game) {
+    if g.buildings.is_empty() { return }
+    g.news.clear()
+    g.ammo = g.ammo_store()
+    if g.zombies.len() < TITLE_CROWD { for _ in 0..TITLE_STREAM { title_add_zombie(mut g, 50.0, 61.0) } }
+    for i in 0..g.buildings.len() {
+        let b = g.buildings[i]
+        let full = g.full_health(b.kind)
+        if b.kind == .Hq {
+            g.buildings[i].hp = full
+        } else if b.up {
+            g.buildings[i].hp = std.f32.min(full, b.hp + full * TITLE_MEND * STEP)
+        } else if b.quiet > TITLE_REBUILD && title_is_clear(g, b) {
+            town_put_up(mut g, i, b.kind, b.x, b.y)
+        }
+    }
+    let down: u64 = 0
+    for u in g.units { if u.out { down += 1 } }
+    if down == g.units.len() { g.wake_heroes() }
+}
+
+/// Whether nobody stands where this building was.
+priv fn title_is_clear(g: Game, b: Building) -> bool {
+    let size = b.kind.plan().size
+    for z in g.zombies { if z.hp > 0.0 && town_covers(b.x, b.y, size, z.x, z.y) { return false } }
+    for u in g.units { if town_covers(b.x, b.y, size, u.x, u.y) { return false } }
+    true
+}

@@ -1,0 +1,151 @@
+namespace mediajel_christmas
+
+priv fn valley_of(seed: u64) -> Game {
+    let g = Game { screen: .Title, seed: seed * 104729 + 1 }
+    g.grow_valley()
+    g
+}
+
+priv fn valley_from_hq(x: f32, y: f32) -> f32 { std.f32.hypot(x - 64.0, y - 64.0) }
+
+/// Which cells can be walked to from beside HQ, stepping only onto cells that `pass`.
+priv fn valley_reach(pass: Vec<bool>) -> Vec<bool> {
+    let seen = Vec.filled(CELLS, false)
+    let todo: Vec<u64> = [cell(64, 64)]
+    seen[cell(64, 64)] = true
+    while todo.try_pop() is .Some(c) {
+        let next: Vec<u64> = []
+        if c % MAP > 0 { next.push(c - 1) }
+        if c % MAP + 1 < MAP { next.push(c + 1) }
+        if c >= MAP { next.push(c - MAP) }
+        if c + MAP < CELLS { next.push(c + MAP) }
+        for n in next {
+            if seen[n] || !pass[n] { continue }
+            seen[n] = true
+            todo.push(n)
+        }
+    }
+    seen
+}
+
+/// The i-th cell along one edge of the map.
+priv fn valley_edge(side: u64, i: u64) -> u64 {
+    match side {
+        0 => cell(i, 0),
+        1 => cell(MAP - 1, i),
+        2 => cell(i, MAP - 1),
+        _ => cell(0, i),
+    }
+}
+
+priv fn valley_count(g: Game, kind: Ground) -> u64 {
+    let n: u64 = 0
+    for c in g.ground {
+        if c == kind { n += 1 }
+    }
+    n
+}
+
+test "a valley covers the map, has every kind of ground and no buildings" (seed: u64) {
+    let g = valley_of(seed)
+    assert g.ground.len() == CELLS && g.sites.len() == CELLS
+    for s in g.sites { assert s == 0 }
+    for kind in [Ground.Snow, .Road, .Ice, .Rock, .Pine, .Wreck] { assert valley_count(g, kind) > 0 }
+}
+
+test "there's room for the town around HQ" (seed: u64) {
+    let g = valley_of(seed)
+    let taken: u64 = 0
+    for c in 0..CELLS {
+        let near = valley_from_hq((c % MAP).to_f32() + 0.5, (c / MAP).to_f32() + 0.5) <= 9.0
+        if near && g.ground[c] != .Snow && g.ground[c] != .Road { taken += 1 }
+    }
+    assert taken == 0
+}
+
+test "about two thirds of the inner map can be built on" (seed: u64) {
+    let g = valley_of(seed)
+    let free: u64 = 0
+    for y in 10..MAP - 10 {
+        for x in 10..MAP - 10 {
+            if g.ground[cell(x, y)] == .Snow || g.ground[cell(x, y)] == .Road { free += 1 }
+        }
+    }
+    let share = free.to_f32() / (108.0 * 108.0)
+    assert share > 0.6 && share < 0.75
+}
+
+test "every open cell can reach HQ on foot, and every edge has plenty of them" (seed: u64) {
+    let g = valley_of(seed)
+    let seen = valley_reach([!c.blocks() for c in g.ground])
+    for c in 0..CELLS { assert seen[c] || g.ground[c].blocks() }
+    for side in 0..4 {
+        let open: u64 = 0
+        for i in 0..MAP {
+            if seen[valley_edge(side, i)] { open += 1 }
+        }
+        assert open > 40
+    }
+}
+
+test "roads run from HQ to all four edges" (seed: u64) {
+    let g = valley_of(seed)
+    let seen = valley_reach([c == .Road for c in g.ground])
+    for side in 0..4 {
+        let there = false
+        for i in 0..MAP {
+            if seen[valley_edge(side, i)] { there = true }
+        }
+        assert there
+    }
+}
+
+test "crates are worth a walk, and most are guarded" (seed: u64) {
+    let g = valley_of(seed)
+    assert g.crates.len() >= 12 && g.crates.len() <= 16
+    let guarded: u64 = 0
+    for c in g.crates {
+        assert !c.taken && c.cash >= 60.0 && c.cash <= 120.0
+        assert valley_from_hq(c.x, c.y) >= 18.0
+        assert !g.ground[cell_at(c.x, c.y)].blocks()
+        for z in g.zombies {
+            if std.f32.hypot(z.x - c.x, z.y - c.y) < 6.0 {
+                guarded += 1
+                break
+            }
+        }
+    }
+    assert guarded * 2 > g.crates.len()
+}
+
+test "about 250 sleepers stand about, none near HQ and none in a tree" (seed: u64) {
+    let g = valley_of(seed)
+    assert g.zombies.len() >= 230 && g.zombies.len() <= 270
+    for z in g.zombies {
+        assert z.mood == .Asleep
+        assert valley_from_hq(z.x, z.y) > 24.0
+        assert !g.ground[cell_at(z.x, z.y)].blocks()
+    }
+}
+
+test "one seed always grows the same valley, another one a different valley" {
+    let a = valley_of(3)
+    let b = valley_of(3)
+    let c = valley_of(4)
+    assert a.ground == b.ground && a.zombies.len() == b.zombies.len() && a.zombies[9].x == b.zombies[9].x
+    let same: u64 = 0
+    for i in 0..CELLS {
+        if a.ground[i] == c.ground[i] { same += 1 }
+    }
+    assert same < CELLS * 8 / 10
+}
+
+test "growing again starts from nothing" {
+    let g = valley_of(5)
+    let _ = swarm_put(mut g, .Hq, 62, 62)
+    g.refresh_hunt()
+    g.grow_valley()
+    assert g.ground.len() == CELLS && g.sites[cell(63, 63)] == 0
+    assert g.crates.len() <= 16 && g.zombies.len() <= 270
+    assert g.stale && g.hunt.cost.is_empty()
+}

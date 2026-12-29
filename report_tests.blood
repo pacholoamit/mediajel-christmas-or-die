@@ -1,0 +1,198 @@
+namespace mediajel_christmas
+
+/// Kills by one source.
+priv fn kills_by(g: Game, s: Source) -> u64 { g.report.kills[s.index()] }
+
+priv fn weak_one(mut g: Game, x: f32, y: f32) {
+    g.add_zombie(.Shambler, x, y, .Biting)
+    g.zombies[g.zombies.len() - 1].hp = 1.0
+}
+
+test "every kill is credited to what did it, and to the player behind it" {
+    let g = quiet_company(.Cortney, [.Pacholo, .Tim])
+    g.units[0].clock = 0.0
+    weak_one(mut g, 44.0, 40.0)
+    hold_out(mut g, 0.6)
+    assert kills_by(g, .Hero) == 1 && g.players[0].tally.kills == 1
+    g.units[0].clock = 9999.0
+    g.units[1].clock = 0.0
+    weak_one(mut g, 42.0, 40.0)
+    hold_out(mut g, 0.6)
+    assert kills_by(g, .Mate) == 1
+    g.units[1].clock = 9999.0
+    g.add_unit(.Guard, 60.0, 60.0)
+    weak_one(mut g, 63.0, 60.0)
+    hold_out(mut g, 0.6)
+    assert kills_by(g, .Guard) == 1
+    skill(mut g, .Tim, 30.0, 40.0)
+    weak_one(mut g, 30.0, 40.0)
+    hold_out(mut g, 0.1)
+    assert kills_by(g, .Skill) == 1 && g.players[0].tally.kills == 4
+    weak_one(mut g, 30.0, 30.0)
+    g.ignite(g.zombies.len() - 1, 2.0, 20.0)
+    hold_out(mut g, 0.2)
+    assert kills_by(g, .Fire) == 1 && g.players[0].tally.kills == 5
+}
+
+test "guns and strikes get their kills when the shell lands, whatever happened in between" {
+    let g = quiet_company(.Megan, [])
+    let _ = g.raise(.MortarPit, 40, 48)
+    weak_one(mut g, 52.0, 49.0)
+    hold_out(mut g, 4.0)
+    assert kills_by(g, .Mortar) == 1
+    let _ = g.raise(.GunNest, 20, 20)
+    weak_one(mut g, 24.0, 21.0)
+    hold_out(mut g, 1.0)
+    assert kills_by(g, .GunNest) == 1
+    weak_one(mut g, 90.0, 90.0)
+    assert g.carry_out(order(0, 6, 0, 90.0, 90.0, [])) is .None
+    weak_one(mut g, 24.0, 21.0)
+    hold_out(mut g, 1.5)
+    assert kills_by(g, .Strike) == 1 && g.players[0].tally.kills == 1 && kills_by(g, .GunNest) == 2
+    assert g.report.strikes == 1 && g.report.shots > 2
+}
+
+test "explosive rounds and live wire count for themselves" {
+    let g = quiet_company(.Jake, [])
+    for _ in 0..400u64 {
+        weak_one(mut g, 45.0, 40.0)
+        g.by(.Hero, 0)
+        g.learn(.ExplosiveRounds)
+        g.burst(45.0, 40.0, 50.0)
+        if kills_by(g, .Explosive) > 0 { break }
+        g.zombies.clear()
+    }
+    assert kills_by(g, .Explosive) == 1 && g.report.hand.source == .Hero
+}
+
+test "the kills in the report are all the kills there were" {
+    let s = Stage.new(1)
+    let _ = play_through(mut s, 12, 6000, false)
+    let sum: u64 = 0
+    for n in s.game.report.kills { sum += n }
+    assert s.game.killed > 20 && sum == s.game.killed
+    let breeds: u64 = 0
+    for n in s.game.report.breeds { breeds += n }
+    assert breeds == s.game.killed
+}
+
+test "money earned less money spent is what's in the till" {
+    let g = table([.Jake])
+    let start = g.cash
+    assert g.place(.Wall, 66, 58) is .None
+    assert g.report.spent == g.price(.Wall)
+    assert g.sell(66, 58) is .None
+    assert g.hire_guard(0) is .None
+    for _ in 0..300u64 { g.tick() }
+    assert g.report.earned > 0.0
+    assert close_to(g.cash, start + g.report.earned - g.report.spent)
+}
+
+test "orders, abilities, skills and knock-outs are counted for each player" {
+    let g = quiet_company(.Megan, [.Kim])
+    assert g.carry_out(order(0, 5, 0, 0.0, 0.0, [])) is .None
+    assert g.carry_out(order(0, 5, 0, 0.0, 0.0, [])) is .Some(_)
+    assert g.carry_out(order(0, 11, Mate.Kim.index(), 0.0, 0.0, [])) is .None
+    g.units[0].hp = 0.0
+    people_run(mut g, 1.0)
+    let t = g.players[0].tally
+    assert t.orders == 2 && t.abilities == 1 && t.skills == 1 && t.downs == 1
+}
+
+test "a row for each night: zombies stopped, buildings lost, and what's left of headquarters" {
+    let g = table([.Dana])
+    g.zombies.clear()
+    for night in 0..2u64 {
+        for _ in 0..night + 1 { weak_one(mut g, 100.0, 100.0) }
+        for z in mut g.zombies { z.hp = 0.0 }
+        g.bury()
+        let wall = g.raise(.Wall, 66, 58)
+        g.damage_building(wall, 99999.0)
+        g.buildings[0].hp = g.full_health(.Hq) * 0.5
+        g.close_day()
+        g.day += 1
+    }
+    let n = report_numbers(g)
+    assert n[0] == 3.0
+    let rows = 16
+    assert n[rows] == 1.0 && n[rows + 1] == 1.0 && n[rows + 2] == 1.0 && close_to(n[rows + 3], 0.5)
+    assert n[rows + 4] == 2.0 && n[rows + 5] == 2.0 && n[rows + 6] == 1.0
+    assert n[rows + 8] == 3.0 && n[rows + 9] == 0.0
+}
+
+test "the report is as long as its head says" {
+    let g = table([.Dana, .Ben])
+    let n = report_numbers(g)
+    let u = n[3].to_u64()
+    assert n.len() == 16 + 4 * n[0].to_u64() + n[1].to_u64() + n[2].to_u64() + u + n[4].to_u64() * (6 + u)
+    assert n[4] == 2.0
+    for i in 0..n[1].to_u64() { assert source_line(i) != "" }
+    assert source_line(n[1].to_u64()) == ""
+}
+
+test "the score: 500 a night, one a zombie, 1000 a boss, all times the difficulty" {
+    let g = table([.Dana])
+    g.difficulty = 2
+    g.killed = 37
+    g.day = 3
+    g.report.breeds[Breed.index(.Butcher)] = 2
+    assert g.score() == ((3 * 500 + 37 + 2000) * 3) / 2
+}
+
+test "the forecast: five nights, tonight first" {
+    let g = table([.Dana])
+    let f = forecast_numbers(g)
+    assert f.len() == 25
+    for i in 0..5u64 {
+        let night = g.night(i + 1)
+        assert f[i * 5] == night.total.to_f32() && f[i * 5 + 1] == night.from.to_f32() && f[i * 5 + 4] == (i + 1).to_f32()
+        assert (f[i * 5 + 3] >= 0.0) == (night.bosses.len() > 0)
+    }
+    assert f[2] == 0.0 && f[1 * 5 + 2] == Breed.index(.Runner).to_f32() && f[2 * 5 + 2] == Breed.index(.Bloater).to_f32()
+}
+
+test "a boss's crate is worth one more rank for everybody in the morning, and nothing stops for it" {
+    let g = table([.Dana, .Ben])
+    g.zombies.clear()
+    g.crates = [Crate { x: g.units[0].x, y: g.units[0].y, cash: 0.0, prize: true }]
+    let xp = g.xp
+    let level = g.level
+    g.tick()
+    assert g.screen == .Playing && g.xp == xp && g.level == level && g.owed == 1
+    g.tick()
+    assert g.owed == 1
+    next_morning(mut g)
+    for i in 0..2u64 { assert g.brings(cards(g, i, true)[0], i) == 2 }
+}
+
+test "a night that's won counts in the report as in the score, even if headquarters falls before the morning" {
+    let g = table([.Dana])
+    g.day = 3
+    assert report_numbers(g)[6] == 3.0
+    g.foes.dawn = .Won
+    assert report_numbers(g)[6] == 4.0 && result_numbers(g)[1] == 4.0
+    assert report_numbers(g)[5] == g.score().to_f32() && g.score() == 2000
+}
+
+test "money flows as the difficulty says" {
+    let easy = table([.Dana])
+    let hard = table([.Dana])
+    easy.difficulty = 0
+    hard.difficulty = 3
+    assert close_to(easy.income() / hard.income(), 1.3 / 0.8)
+}
+
+test "a hero's shots and a contractor's skill are heard as their own" {
+    let s = Stage.new(3)
+    s.start(3, [Player { hero: .Ben, mates: [.Sean] }], 0)
+    s.game.zombies.clear()
+    let _ = s.take_heard()
+    let hero = s.game.units[0]
+    let _ = guns_target(mut s.game, hero.x, hero.y + 4.0)
+    s.game.units[1].clock = 999.0
+    assert s.game.use_skill(0, Mate.Sean.index(), 0.0, 0.0) is .None
+    for _ in 0..30u64 { s.tick() }
+    let heard = s.take_heard()
+    let kinds = [heard[i * 4] for i in 0..heard.len() / 4]
+    assert kinds.contains(26.0) && kinds.contains(60.0) && !kinds.contains(0.0)
+}

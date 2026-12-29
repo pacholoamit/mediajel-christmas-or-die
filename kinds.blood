@@ -1,0 +1,325 @@
+/// What the special zombies do besides walking and biting. Numbers to tune are at the top.
+namespace mediajel_christmas
+
+const BURST_REACH: f32 = 2.5
+/// What a bloater's burst does to zombies, to people and to buildings.
+const BURST_ZOMBIES: f32 = 90.0
+const BURST_PEOPLE: f32 = 35.0
+const BURST_HOUSES: f32 = 70.0
+
+const SPIT_REACH: f32 = 6.0
+const SPIT_EVERY: f32 = 2.6
+const SPIT_FLIGHT: f32 = 0.9
+const SPIT_DAMAGE: f32 = 24.0
+
+/// How much faster the shriek of a Caroler makes them, how far it's heard, and for how long.
+pub const HURRY: f32 = 1.4
+const SHRIEK_REACH: f32 = 7.0
+const SHRIEK_EVERY: f32 = 3.0
+/// How near to a building or a person a Caroler must be to start.
+const EARSHOT: f32 = 9.0
+
+/// Cells from which a ram sees a wall, how fast it runs, and what it does to whatever it hits at full speed.
+const RAM_SIGHT: f32 = 9.0
+const RAM_SPEED: f32 = 7.0
+const RAM_FORCE: f32 = 340.0
+const RAM_DAZE: f32 = 2.5
+const RAM_REST: f32 = 4.0
+
+const TUNNEL_SPEED: f32 = 1.4
+/// What its clock says before it has been under a building, and after.
+const DIGGING: f32 = -9.0
+const CROSSED: f32 = 9.0
+
+const RAISE_REACH: f32 = 6.0
+const RAISE_EVERY: f32 = 5.0
+const RAISE_MOST: u64 = 5
+/// Seconds a body lies before it can get up again.
+const RAISE_AFTER: f32 = 1.2
+const RISEN: f32 = 9999.0
+
+/// The turn of a special kind. Answers false when it goes on to walk and bite like everyone else.
+pub fn Game.trick(mut g: Game, i: u64) -> bool {
+    g.zombies[i].clock -= STEP
+    match g.zombies[i].breed {
+        .Spitter => g.spit(i),
+        .Caroler => g.shriek(i),
+        .RiotSanta => g.guard(i),
+        .Ram => g.ram(i),
+        .Tunneler => g.tunnel(i),
+        .GraveElf => g.raise_dead(i),
+        _ => g.boss_trick(i),
+    }
+}
+
+/// Stands where it is, but makes room for others.
+pub fn Game.hold(mut g: Game, i: u64) {
+    let z = g.zombies[i]
+    g.zombies[i].mood = .Walking
+    let (x, y, _) = g.elbows(i, z, z.breed.body().radius, Intent {})
+    g.shift(i, x, y, z.breed.body().radius)
+}
+
+// ---- Bloater ----
+
+/// Bursts every bloater that has just dropped. A burst can drop the next one.
+pub fn Game.burst_bloaters(mut g: Game) {
+    let again = true
+    while again {
+        again = false
+        for i in 0..g.zombies.len() {
+            let z = g.zombies[i]
+            if z.breed != .Bloater || z.hp > 0.0 || z.act == .Spent { continue }
+            g.zombies[i].act = .Spent
+            g.burst_at(z.x, z.y)
+            again = true
+        }
+    }
+}
+
+priv fn Game.burst_at(mut g: Game, x: f32, y: f32) {
+    g.by(.Bloater)
+    // As strong as the night, or in time nobody would notice.
+    for k in herd_near(g, x, y, BURST_REACH) { g.wound(k, BURST_ZOMBIES * g.foes.health, .Blast) }
+    g.hurt_people(x, y, BURST_REACH, BURST_PEOPLE)
+    g.hurt_houses(x, y, BURST_REACH, BURST_HOUSES)
+    g.effects.push(Effect { kind: .Gore, x, y, z: 0.6, size: BURST_REACH, life: 0.9 })
+    g.stains.push(Stain { x, y, size: BURST_REACH, kind: 0.0 })
+    cue_once(mut g, .Burst)
+}
+
+pub fn Game.hurt_people(mut g: Game, x: f32, y: f32, reach: f32, damage: f32) {
+    for p in 0..g.units.len() {
+        let u = g.units[p]
+        if !u.out && u.hp > 0.0 && std.f32.hypot(u.x - x, u.y - y) <= reach { g.bite_person(p, damage) }
+    }
+}
+
+pub fn Game.hurt_houses(mut g: Game, x: f32, y: f32, reach: f32, damage: f32) {
+    for b in 0..g.buildings.len() { if g.buildings[b].up && g.buildings[b].away(x, y) <= reach { g.damage_building(b, damage) } }
+}
+
+/// How far a point is from the nearest edge of a building.
+pub fn Building.away(b: Building, x: f32, y: f32) -> f32 {
+    let size = b.kind.plan().size.to_f32()
+    let dx = x - std.f32.clamp(x, b.x.to_f32(), b.x.to_f32() + size)
+    let dy = y - std.f32.clamp(y, b.y.to_f32(), b.y.to_f32() + size)
+    std.f32.hypot(dx, dy)
+}
+
+// ---- Spitter ----
+
+priv fn Game.spit(mut g: Game, i: u64) -> bool {
+    let z = g.zombies[i]
+    if z.clock <= 0.0 {
+        let .Some((x, y)) = g.spit_target(z.x, z.y) else {
+            g.zombies[i].act = .Nothing
+            g.zombies[i].clock = 0.4
+            return false
+        }
+        g.zombies[i].act = .Busy
+        g.zombies[i].clock = SPIT_EVERY
+        g.zombies[i].heading = std.f32.atan2(y - z.y, x - z.x)
+        g.shots.push(Shot { kind: .Bile, x: z.x, y: z.y, z: 0.9, to_x: x, to_y: y, age: 0.0, flight: SPIT_FLIGHT, damage: SPIT_DAMAGE, splash: 0.9 })
+    }
+    if g.zombies[i].act != .Busy { return false }
+    g.hold(i)
+    true
+}
+
+/// The nearest person or gun in reach. Walls don't matter: it goes over them.
+priv fn Game.spit_target(g: Game, x: f32, y: f32) -> Option<(f32, f32)> {
+    let best = SPIT_REACH
+    let found: Option<(f32, f32)> = .None
+    for u in g.units {
+        let away = std.f32.hypot(u.x - x, u.y - y)
+        if away > best || u.out || u.hp <= 0.0 { continue }
+        best = away
+        found = .Some((u.x, u.y))
+    }
+    for b in g.buildings {
+        if !b.up || b.kind.plan().range == 0.0 { continue }
+        let away = b.away(x, y)
+        if away > best { continue }
+        best = away
+        found = .Some((b.mid_x(), b.mid_y()))
+    }
+    found
+}
+
+pub fn Game.splash_bile(mut g: Game, s: Shot) {
+    g.hurt_people(s.to_x, s.to_y, s.splash, s.damage)
+    if g.building_at(s.to_x, s.to_y) is .Some(b) { g.damage_building(b, s.damage) }
+    g.effects.push(Effect { kind: .Frost, x: s.to_x, y: s.to_y, size: s.splash, life: 0.4 })
+}
+
+// ---- Caroler ----
+
+/// Whether a building or somebody on their feet is this close.
+priv fn Game.anyone_near(g: Game, x: f32, y: f32, reach: f32) -> bool {
+    g.buildings.any({ b => b.up && b.away(x, y) < reach }) || g.units.any({ u => !u.out && std.f32.hypot(u.x - x, u.y - y) < reach })
+}
+
+priv fn Game.shriek(mut g: Game, i: u64) -> bool {
+    let z = g.zombies[i]
+    if z.clock > 0.0 { return false }
+    // Each in its own time, or all of them would shriek in the same step.
+    g.zombies[i].clock = SHRIEK_EVERY * (0.85 + 0.3 * z.luck)
+    // Out on the march nobody hurries, or the swarm would be there before its time.
+    if !g.anyone_near(z.x, z.y, EARSHOT) { return false }
+    for k in herd_near(g, z.x, z.y, SHRIEK_REACH) { g.zombies[k].rage = SHRIEK_EVERY * 1.4 }
+    g.effects.push(Effect { kind: .Pulse, x: z.x, y: z.y, size: SHRIEK_REACH, life: 0.6 })
+    cue_once(mut g, .Shriek)
+    false
+}
+
+// ---- Ram ----
+
+priv fn Game.ram(mut g: Game, i: u64) -> bool {
+    let z = g.zombies[i]
+    if z.act == .Charging {
+        g.charge(i)
+        return true
+    }
+    if z.clock > 0.0 { return false }
+    g.zombies[i].clock = 0.25
+    let .Some((x, y)) = g.run_up(z) else { return false }
+    g.zombies[i].act = .Charging
+    g.zombies[i].clock = RAM_SIGHT / RAM_SPEED * 2.5
+    g.zombies[i].to_x = x
+    g.zombies[i].to_y = y
+    g.zombies[i].heading = std.f32.atan2(y, x)
+    cue_once(mut g, .Charge)
+    true
+}
+
+/// The way straight at the nearest building towards HQ, if the ground is free up to there and long enough for a run.
+priv fn Game.run_up(g: Game, z: Zombie) -> Option<(f32, f32)> {
+    let (x, y) = field_unit(HQ_MID - z.x, HQ_MID - z.y)
+    for k in 1..(RAM_SIGHT * 2.0).to_u64() {
+        let far = k.to_f32() * 0.5
+        let c = cell_at(z.x + x * far, z.y + y * far)
+        if g.ground[c].blocks() { return .None }
+        if g.sites[c] > 0 { return if far > 2.5 { .Some((x, y)) } else { .None } }
+    }
+    .None
+}
+
+priv fn Game.charge(mut g: Game, i: u64) {
+    let z = g.zombies[i]
+    let slow: f32 = if z.cold > 0.0 { 0.5 } else { 1.0 }
+    let pace = RAM_SPEED * slow * STEP
+    let reach = z.breed.body().radius + pace
+    g.hurt_people(z.x, z.y, 0.9, 90.0 * STEP)
+    let c = cell_at(z.x + z.to_x * reach, z.y + z.to_y * reach)
+    if g.sites[c] > 0 {
+        g.damage_building(g.sites[c].to_u64() - 1, RAM_FORCE * slow)
+        g.effects.push(Effect { kind: .Dust, x: z.x + z.to_x, y: z.y + z.to_y, size: 1.6, life: 0.7 })
+        cue_once(mut g, .Boom)
+        g.daze(i, RAM_DAZE)
+        return
+    }
+    if z.clock > 0.0 { g.shift(i, z.to_x * pace, z.to_y * pace, z.breed.body().radius) }
+    // Rock, a tree or the end of its breath.
+    if z.clock <= 0.0 || g.zombies[i].dx * z.to_x + g.zombies[i].dy * z.to_y < pace * 0.5 { g.daze(i, RAM_DAZE * 0.4) }
+}
+
+priv fn Game.daze(mut g: Game, i: u64, seconds: f32) {
+    g.zombies[i].act = .Nothing
+    g.zombies[i].mood = .Walking
+    g.zombies[i].stun = seconds
+    g.zombies[i].clock = RAM_REST
+}
+
+// ---- Tunneler ----
+
+priv fn Game.tunnel(mut g: Game, i: u64) -> bool {
+    let z = g.zombies[i]
+    if z.act == .Under {
+        g.burrow(i)
+        return true
+    }
+    if z.act == .Spent || !g.wall_ahead(z) { return false }
+    let (x, y) = field_unit(HQ_MID - z.x, HQ_MID - z.y)
+    g.zombies[i].act = .Under
+    g.zombies[i].mood = .Walking
+    g.zombies[i].to_x = x
+    g.zombies[i].to_y = y
+    g.zombies[i].clock = DIGGING
+    g.zombies[i].heading = std.f32.atan2(y, x)
+    g.effects.push(Effect { kind: .Dust, x: z.x, y: z.y, size: 1.0, life: 0.6 })
+    true
+}
+
+/// Whether it stands at a wall, be it on the way or straight towards HQ.
+priv fn Game.wall_ahead(g: Game, z: Zombie) -> bool {
+    let (x, y) = field_unit(HQ_MID - z.x, HQ_MID - z.y)
+    if g.wall_on(cell_at(z.x + x * 0.8, z.y + y * 0.8)) { return true }
+    if g.hunt.turn.is_empty() { return false }
+    let (wx, wy) = g.hunt.way(z.x, z.y)
+    g.wall_on(cell_at(z.x + wx * 0.7, z.y + wy * 0.7))
+}
+
+pub fn Game.wall_on(g: Game, c: u64) -> bool { g.sites[c] > 0 && town_is_wall(g.buildings[g.sites[c].to_u64() - 1].kind) }
+
+/// Straight on towards HQ, under whatever is there, and up at the first free spot behind a building.
+priv fn Game.burrow(mut g: Game, i: u64) {
+    let z = g.zombies[i]
+    let pace = TUNNEL_SPEED * STEP
+    let c = cell_at(z.x, z.y)
+    let crossed = z.clock > 0.0
+    g.zombies[i].clock = if crossed || g.sites[c] > 0 { CROSSED } else { DIGGING }
+    let deep = std.f32.hypot(HQ_MID - z.x, HQ_MID - z.y)
+    if crossed && g.stands_on(c) || deep < 2.0 {
+        g.surface(i)
+        return
+    }
+    g.zombies[i].x = z.x + z.to_x * pace
+    g.zombies[i].y = z.y + z.to_y * pace
+    g.zombies[i].dx = z.to_x * pace
+    g.zombies[i].dy = z.to_y * pace
+}
+
+priv fn Game.surface(mut g: Game, i: u64) {
+    let (x, y) = g.open_spot(g.zombies[i].x, g.zombies[i].y)
+    g.zombies[i].x = x
+    g.zombies[i].y = y
+    g.zombies[i].act = .Spent
+    g.effects.push(Effect { kind: .Dust, x, y, size: 1.4, life: 0.8 })
+}
+
+// ---- Grave Elf ----
+
+priv fn Game.raise_dead(mut g: Game, i: u64) -> bool {
+    let z = g.zombies[i]
+    if z.clock <= 0.0 {
+        let raised = if g.zombies.len() < MOST_ALIVE { g.raise_near(z.x, z.y) } else { 0 }
+        g.zombies[i].act = if raised > 0 { .Busy } else { .Nothing }
+        g.zombies[i].clock = if raised > 0 { RAISE_EVERY } else { 0.8 }
+        if raised > 0 {
+            g.effects.push(Effect { kind: .Pulse, x: z.x, y: z.y, size: RAISE_REACH * 0.6, life: 0.8 })
+            cue_once(mut g, .Groan)
+        }
+    }
+    // It stays where the bodies are.
+    if g.zombies[i].act != .Busy { return false }
+    g.hold(i)
+    true
+}
+
+/// Gets up to five bodies near a spot back on their feet, at half their health. Answers how many.
+priv fn Game.raise_near(mut g: Game, x: f32, y: f32) -> u64 {
+    let raised: u64 = 0
+    for k in 0..g.corpses.len() {
+        let c = g.corpses[k]
+        if raised == RAISE_MOST { break }
+        if c.age < RAISE_AFTER || std.f32.hypot(c.x - x, c.y - y) > RAISE_REACH { continue }
+        g.corpses[k].age = RISEN
+        // Whatever it was before, it gets up as one of the common ones.
+        g.add_zombie(if c.breed == .Runner { .Runner } else { .Shambler }, c.x, c.y, .Walking)
+        g.zombies[g.zombies.len() - 1].hp *= 0.5
+        raised += 1
+    }
+    if raised > 0 { g.corpses.retain { c => c.age < RISEN } }
+    raised
+}

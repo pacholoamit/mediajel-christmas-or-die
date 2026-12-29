@@ -1,0 +1,323 @@
+/// The heroes' own weapons: one kind each, stronger with every rank, and something more at full rank.
+namespace mediajel_christmas
+
+/// What the page calls the sound of the first hero's weapon. The others follow.
+const HEARD_HERO: u64 = 20
+/// What one rank adds to the harm a weapon does.
+const RANK_HARM: f32 = 0.35
+/// Seconds of fire until a machine gun is warm, and how much faster it shoots then.
+const WARM_UP: f32 = 4.0
+const WARM_RATE: f32 = 3.0
+/// How long a flare burns on somebody, and the harm per second.
+const FIRE_TIME: f32 = 4.0
+const FIRE_HARM: f32 = 22.0
+/// How far fire jumps, and how often per second it tries.
+const FIRE_JUMP: f32 = 1.3
+const FIRE_TRIES: f32 = 1.3
+/// How far beside them Megan mends, and health per second.
+const TEND_REACH: f32 = 3.0
+const TEND_RATE: f32 = 14.0
+const GRENADE_FLIGHT: f32 = 0.7
+const GRENADE_SPLASH: f32 = 0.78
+/// How far a flare's fire reaches those beside whom it hits.
+const FLARE_SPREAD: f32 = 1.4
+/// What's left of a bullet's harm after each body it went through.
+const PIERCE_LOSS: f32 = 0.85
+
+@derive(Copy)
+pub struct Weapon {
+    pub range: f32
+    pub damage: f32
+    pub reload: f32
+}
+
+pub fn Hero.weapon(h: Hero) -> Weapon {
+    match h {
+        .Jake => Weapon { range: 8.0, damage: 85.0, reload: 0.9 },
+        .Sadie => Weapon { range: 5.5, damage: 15.0, reload: 0.1 },
+        .Dana => Weapon { range: 7.5, damage: 40.0, reload: 0.7 },
+        .Jenny => Weapon { range: 10.0, damage: 58.0, reload: 1.3 },
+        .Cortney => Weapon { range: 8.0, damage: 30.0, reload: 0.7 },
+        .Megan => Weapon { range: 6.5, damage: 18.0, reload: 0.2 },
+        .Ben => Weapon { range: 7.5, damage: 13.0, reload: 0.24 },
+        .Hannah => Weapon { range: 13.0, damage: 160.0, reload: 1.4 },
+        .Jesuscita => Weapon { range: 5.0, damage: 48.0, reload: 0.9 },
+        .Lauren => Weapon { range: 9.0, damage: 8.0, reload: 0.1 },
+        .Ali => Weapon { range: 4.5, damage: 5.0, reload: 0.1 },
+        .JackFrost => Weapon { range: 8.0, damage: 38.0, reload: 0.25 },
+        .Nutcracker => Weapon { range: 11.0, damage: 80.0, reload: 1.5 },
+        .SaintNick => Weapon { range: 8.0, damage: 13.0, reload: 0.067 },
+        .Krampus => Weapon { range: 3.8, damage: 50.0, reload: 0.8 },
+    }
+}
+
+/// Whether this player's hero has taken their weapon to its last form.
+pub fn Game.has_last_form(g: Game, player: u64) -> bool { g.times_taken(.Weapon, player) >= g.most(.Weapon) }
+
+/// How much harder a hero hits than at the start.
+pub fn Game.weapon_power(g: Game, u: Unit) -> f32 {
+    let tested: f32 = if g.has_mate(u.owner, .Russell) { 1.6 } else { 1.0 }
+    (1.0 + RANK_HARM * g.rank(.Weapon, u.owner)) * tested * g.with(.Kai, 1.2)
+}
+
+/// How many a shot hits: bullets go through bodies, lightning jumps, and a flare sets fire to those beside. More with the ranks.
+priv fn Game.bodies(g: Game, u: Unit, hero: Hero) -> u64 {
+    let ranks = std.num.min(g.times_taken(.Weapon, u.owner), 5)
+    match hero {
+        .Jake => if g.has_last_form(u.owner) { 99 } else { 3 + ranks / 2 },
+        .Dana => if ranks == 5 { 9 } else { 3 + ranks },
+        .Megan | .Hannah => 2 + (ranks + 1) / 2,
+        .Jesuscita | .Ali => 4 + ranks,
+        .Lauren => 2 + (ranks + 1) / 2,
+        .Krampus => 12,
+        _ => 1 + (ranks + 1) / 2,
+    }
+}
+
+/// Whom a hero wants to shoot at.
+pub fn Game.hero_target(g: Game, u: Unit, hero: Hero) -> Option<u64> {
+    let range = hero.weapon().range
+    if hero == .Cortney { return g.nearest_unlit(u, range) }
+    if hero != .Hannah { return g.nearest_zombie(u.x, u.y, 0.0, range) }
+    let most: f32 = 0.0
+    let strongest: Option<u64> = .None
+    for i in herd_near(g, u.x, u.y, range) {
+        if g.zombies[i].hp <= most { continue }
+        most = g.zombies[i].hp
+        strongest = .Some(i)
+    }
+    strongest
+}
+
+/// The nearest that isn't on fire yet, or just the nearest.
+priv fn Game.nearest_unlit(g: Game, u: Unit, range: f32) -> Option<u64> {
+    let best = range
+    let found: Option<u64> = .None
+    for i in herd_near(g, u.x, u.y, range) {
+        let away = std.f32.hypot(g.zombies[i].x - u.x, g.zombies[i].y - u.y)
+        if g.zombies[i].fire > 0.5 || away >= best { continue }
+        best = away
+        found = .Some(i)
+    }
+    if found is .None { g.nearest_zombie(u.x, u.y, 0.0, range) } else { found }
+}
+
+/// Seconds until the next shot.
+pub fn hero_reload(u: Unit, hero: Hero) -> f32 {
+    let warm = if hero == .Ben { 1.0 + (WARM_RATE - 1.0) * u.spin / WARM_UP } else { 1.0 }
+    hero.weapon().reload / warm
+}
+
+/// One shot. For ears it's one sound with a number of its own, whatever flashes come with it.
+pub fn Game.fire_weapon(mut g: Game, i: u64, hero: Hero, zombie: u64) {
+    let before = g.effects.len()
+    g.let_fly(i, hero, zombie)
+    for k in before..g.effects.len() { if g.effects[k].kind == .Muzzle || g.effects[k].kind == .Zap { g.effects[k].quiet = true } }
+    // Beams and flames never stop. One sound every quarter of a second is plenty.
+    let steady = hero == .Lauren || hero == .Ali
+    if !steady || g.ticks % 8 < 3 { g.call(HEARD_HERO + hero.index(), g.units[i].x, g.units[i].y) }
+}
+
+priv fn Game.let_fly(mut g: Game, i: u64, hero: Hero, zombie: u64) {
+    let u = g.units[i]
+    let last = g.has_last_form(u.owner)
+    let damage = hero.weapon().damage * g.weapon_power(u)
+    let round = GunRound { x: u.x, y: u.y, z: 0.7, barrel: 0.45, damage, loud: 7.0 }
+    let opening = u.since > 1.0
+    let bodies = g.bodies(u, hero)
+    match hero {
+        .Jake => {
+            let _ = g.shoot_through(round, zombie, bodies, true)
+        }
+        .Sadie => {
+            let _ = g.shoot_through(round, zombie, bodies, opening)
+            if last && g.behind(u, zombie) is .Some(other) {
+                let _ = g.shoot_through(round, other, bodies, false)
+            }
+        }
+        .Dana => for k in g.zap(u.x, u.y, 0.8, zombie, damage, bodies) {
+            if last { g.zombies[k].stun = std.f32.max(g.zombies[k].stun, 0.5) }
+        },
+        .Jenny => {
+            let z = g.zombies[zombie]
+            let kind: ShotKind = if last { .Cluster } else { .Grenade }
+            let ahead = GRENADE_FLIGHT / STEP
+            g.shots.push(Shot { kind, x: u.x, y: u.y, z: 0.9, to_x: z.x + z.dx * ahead, to_y: z.y + z.dy * ahead, age: 0.0, flight: GRENADE_FLIGHT, damage, splash: GRENADE_SPLASH * (1.0 + 0.08 * g.rank(.Weapon, u.owner)), by: g.report.hand })
+            g.report.shots += 1
+            cue_once(mut g, .Shell)
+        }
+        .Cortney => {
+            g.shoot_at(round, zombie, opening)
+            g.ignite_near(zombie, bodies, FIRE_HARM * g.weapon_power(u))
+        }
+        .Megan => {
+            let _ = g.shoot_through(round, zombie, bodies, opening)
+            if last { g.zombies[zombie].stun = std.f32.max(g.zombies[zombie].stun, 0.4) }
+        }
+        .Ben => {
+            let _ = g.shoot_through(round, zombie, bodies, opening)
+        }
+        .Hannah => {
+            let before = g.fallen()
+            let _ = g.shoot_through(round, zombie, bodies, opening)
+            if last { g.gain(5.0 * (g.fallen() - before).to_f32()) }
+        }
+        .Jesuscita => g.fire_shotgun(u, zombie, damage, bodies, last),
+        .Lauren => {
+            g.shine_beam(u, zombie, damage, bodies)
+            if last && g.beside(u, zombie) is .Some(other) { g.shine_beam(u, other, damage, bodies) }
+        }
+        .Ali => g.throw_flames(u, zombie, damage, bodies, last),
+        .JackFrost => for k in g.shoot_through(round, zombie, bodies, opening) { g.chill(k, SHARD_COLD) },
+        .Nutcracker => g.lob_ball(u, zombie, damage),
+        .SaintNick => {
+            let _ = g.shoot_through(round, zombie, bodies, opening)
+        }
+        .Krampus => g.swing_chains(u, damage, bodies),
+    }
+}
+
+/// Zombies with no health left who haven't been cleared away yet.
+priv fn Game.fallen(g: Game) -> u64 { g.zombies.count({ z => z.hp <= 0.0 }) }
+
+/// One bullet through the target and whoever stands behind it, the nearest first. Answers whom it hit.
+priv fn Game.shoot_through(mut g: Game, r: GunRound, zombie: u64, most: u64, opening: bool) -> Vec<u64> {
+    let hit: Vec<u64> = [zombie]
+    let away = std.f32.max(std.f32.hypot(g.zombies[zombie].x - r.x, g.zombies[zombie].y - r.y), 0.01)
+    let way = ((g.zombies[zombie].x - r.x) / away, (g.zombies[zombie].y - r.y) / away)
+    g.shoot_at(r, zombie, opening)
+    let from = away
+    let damage = r.damage
+    for _ in 1..most {
+        let .Some((next, far)) = g.next_in_line(r.x, r.y, way, from) else { return hit }
+        hit.push(next)
+        damage *= PIERCE_LOSS
+        g.shoot(next, damage, r.x, r.y)
+        g.effects.push(Effect { kind: .Gore, x: g.zombies[next].x, y: g.zombies[next].y, z: 0.6, size: 0.4, life: 0.3 })
+        from = far
+    }
+    hit
+}
+
+/// One shot from somebody towards a spot, through everything on the way.
+pub fn Game.shoot_line(mut g: Game, u: Unit, x: f32, y: f32, damage: f32) {
+    let away = std.f32.max(std.f32.hypot(x - u.x, y - u.y), 0.01)
+    let way = ((x - u.x) / away, (y - u.y) / away)
+    g.effects.push(Effect { kind: .Muzzle, x: u.x + way.0 * 0.45, y: u.y + way.1 * 0.45, z: 0.7, x2: x, y2: y, size: 0.9, life: 0.1 })
+    g.shots.push(Shot { kind: .Bullet, x: u.x, y: u.y, z: 0.7, to_x: u.x + way.0 * 20.0, to_y: u.y + way.1 * 20.0, age: 0.0, flight: 20.0 / TRACER_SPEED, damage: 0.0, splash: 0.0 })
+    cue_once(mut g, .Shoot)
+    g.noise(u.x, u.y, 9.0)
+    let from: f32 = 0.0
+    while g.next_in_line(u.x, u.y, way, from) is .Some((next, far)) {
+        g.shoot(next, damage, u.x, u.y)
+        g.effects.push(Effect { kind: .Gore, x: g.zombies[next].x, y: g.zombies[next].y, z: 0.6, size: 0.4, life: 0.3 })
+        from = far
+    }
+}
+
+/// The first zombie on a line beyond a distance, and how far along it is.
+pub fn Game.next_in_line(g: Game, x: f32, y: f32, way: (f32, f32), from: f32) -> Option<(u64, f32)> {
+    let best: f32 = 20.0
+    let found: Option<(u64, f32)> = .None
+    for i in 0..g.zombies.len() {
+        let z = g.zombies[i]
+        let along = (z.x - x) * way.0 + (z.y - y) * way.1
+        if z.hp <= 0.0 || along <= from || along >= best { continue }
+        let beside = ((z.x - x) * way.1 - (z.y - y) * way.0).abs()
+        if beside > z.breed.body().radius + 0.2 { continue }
+        best = along
+        found = .Some((i, along))
+    }
+    found
+}
+
+/// The nearest zombie on the other side of somebody than their target.
+priv fn Game.behind(g: Game, u: Unit, zombie: u64) -> Option<u64> {
+    let dx = g.zombies[zombie].x - u.x
+    let dy = g.zombies[zombie].y - u.y
+    let best = Hero.Sadie.weapon().range
+    let found: Option<u64> = .None
+    for i in herd_near(g, u.x, u.y, best) {
+        let zx = g.zombies[i].x - u.x
+        let zy = g.zombies[i].y - u.y
+        let away = std.f32.hypot(zx, zy)
+        if zx * dx + zy * dy >= 0.0 || away >= best { continue }
+        best = away
+        found = .Some(i)
+    }
+    found
+}
+
+// ---- Beside a hero ----
+
+/// What a hero's weapon does without a shot, every step.
+pub fn Game.tend_weapon(mut g: Game, i: u64, hero: Hero) {
+    let u = g.units[i]
+    let last = g.has_last_form(u.owner)
+    if hero == .Ben {
+        let firing = u.since < 0.4
+        let change = if firing { STEP } else if last { 0.0 } else { - STEP * 2.0 }
+        g.units[i].spin = std.f32.clamp(u.spin + change, 0.0, WARM_UP)
+    }
+    if hero == .Megan { g.tend(u, TEND_RATE * STEP * g.weapon_power(u), last) }
+}
+
+/// Mends the buildings within reach, and the people too if asked.
+priv fn Game.tend(mut g: Game, u: Unit, health: f32, people: bool) {
+    let shown = g.ticks % 30 == 0
+    for i in 0..g.buildings.len() {
+        let b = g.buildings[i]
+        let half = b.kind.plan().size.to_f32() * 0.5
+        let dx = std.f32.max((b.mid_x() - u.x).abs() - half, 0.0)
+        let dy = std.f32.max((b.mid_y() - u.y).abs() - half, 0.0)
+        let full = g.full_health(b.kind)
+        if !b.up || b.hp >= full || std.f32.hypot(dx, dy) > TEND_REACH { continue }
+        g.buildings[i].hp = std.f32.min(full, b.hp + health)
+        if shown { g.effects.push(Effect { kind: .Mend, x: b.mid_x(), y: b.mid_y(), size: half + 0.4, life: 0.7 }) }
+    }
+    if !people { return }
+    for p in mut g.units {
+        if !p.out && std.f32.hypot(p.x - u.x, p.y - u.y) <= TEND_REACH { p.hp = std.f32.min(p.full, p.hp + health) }
+    }
+}
+
+// ---- Fire ----
+
+/// Sets a zombie on fire. The hotter and the longer fire counts.
+pub fn Game.ignite(mut g: Game, i: u64, time: f32, harm: f32) {
+    g.zombies[i].fire = std.f32.max(g.zombies[i].fire, time)
+    g.zombies[i].burn = std.f32.max(g.zombies[i].burn, harm)
+    g.zombies[i].lit = g.report.hand.player
+}
+
+/// Sets fire to a zombie, and to some of those beside it who aren't burning.
+priv fn Game.ignite_near(mut g: Game, first: u64, count: u64, harm: f32) {
+    let z = g.zombies[first]
+    g.ignite(first, FIRE_TIME, harm)
+    let lit: u64 = 1
+    for i in herd_near(g, z.x, z.y, FLARE_SPREAD) {
+        if lit >= count { return }
+        if g.zombies[i].fire > 0.0 { continue }
+        g.ignite(i, FIRE_TIME, harm)
+        lit += 1
+    }
+}
+
+/// Every step: whatever burns loses health, and in a game with Cortney's last form sets its neighbours alight.
+pub fn Game.step_fire(mut g: Game) {
+    let cortney = g.player_of(.Cortney)
+    let jumps = cortney < g.players.len() && g.has_last_form(cortney)
+    for i in 0..g.zombies.len() {
+        let z = g.zombies[i]
+        if z.fire <= 0.0 || z.hp <= 0.0 { continue }
+        g.by(.Fire, z.lit)
+        g.wound(i, z.burn * STEP, .Fire)
+        // Without this it would flash for as long as it burns.
+        g.zombies[i].hurt = z.hurt
+        g.zombies[i].fire = z.fire - STEP
+        if z.fire <= STEP { g.zombies[i].burn = 0.0 }
+        // Fire that jumps on has less left to burn, so it goes out in the end.
+        if !jumps || z.lit != cortney || z.fire < 1.0 || g.random() > FIRE_TRIES * STEP { continue }
+        for k in herd_near(g, z.x, z.y, FIRE_JUMP) { if g.zombies[k].fire <= 0.0 { g.ignite(k, z.fire * 0.7, z.burn) } }
+    }
+}

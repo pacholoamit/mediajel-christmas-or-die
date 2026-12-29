@@ -1,0 +1,322 @@
+namespace mediajel_christmas
+
+priv fn people_run(mut g: Game, seconds: f32) {
+    for _ in 0..std.f32.round(seconds / STEP).to_u64() {
+        g.ticks += 1
+        g.sort_herd()
+        g.step_people()
+    }
+}
+
+/// People and guns together, for what's fired by one and flown by the other.
+priv fn people_play(mut g: Game, seconds: f32) {
+    for _ in 0..std.f32.round(seconds / STEP).to_u64() {
+        g.sort_herd()
+        g.step_people()
+        g.step_guns()
+    }
+}
+
+priv fn ids_of(g: Game) -> Vec<u32> { [u.id for u in g.units] }
+
+/// Orders the first player's people to go somewhere, all of them.
+priv fn send_all(mut g: Game, x: f32, y: f32) -> Option<Refusal> {
+    let ids = ids_of(g)
+    g.send(0, ids, x, y)
+}
+
+/// One hero on open snow.
+priv fn people_field(hero: Hero, x: f32, y: f32) -> Game {
+    let g = guns_field()
+    g.players = crew_of([hero])
+    g.add_unit(.Lead(hero), x, y)
+    g
+}
+
+priv fn people_shut(g: Game, x: f32, y: f32) -> bool {
+    if g.ground[cell_at(x, y)].blocks() { return true }
+    let .Some(i) = g.building_at(x, y) else { return false }
+    g.buildings[i].kind != .Gate
+}
+
+/// Walks everyone for a while and checks at every step that nobody is inside anything.
+priv fn assert_walk(mut g: Game, seconds: f32) {
+    for _ in 0..std.f32.round(seconds / STEP).to_u64() {
+        people_run(mut g, STEP)
+        for u in g.units { assert !people_shut(g, u.x, u.y) }
+    }
+}
+
+priv fn people_gap(u: Unit, x: f32, y: f32) -> f32 { std.f32.hypot(u.x - x, u.y - y) }
+
+test "heroes, guards and backups start at full health" {
+    let g = guns_field()
+    g.add_unit(.Lead(.Ben), 40.0, 40.0)
+    g.add_unit(.Guard, 41.0, 40.0)
+    g.add_unit(.Backup, 42.0, 40.0)
+    assert g.units[0].hp == 260.0 && g.units[0].full == 260.0
+    assert g.units[1].hp == 110.0 && g.units[1].left < 0.0
+    assert g.units[2].hp == 110.0 && g.units[2].left > 0.0
+}
+
+test "a hero who is sent somewhere walks there and stops" {
+    let g = people_field(.Dana, 40.0, 40.0)
+    assert send_all(mut g, 50.0, 44.0) is .None
+    people_run(mut g, 1.0)
+    assert g.units[0].route is .Some(_)
+    let walked = people_gap(g.units[0], 40.0, 40.0)
+    assert walked > 3.0 && walked < 3.6
+    people_run(mut g, 4.0)
+    assert people_gap(g.units[0], 50.0, 44.0) < 0.3
+    assert g.units[0].route is .None
+    assert g.units[0].dx == 0.0 && g.units[0].dy == 0.0
+}
+
+test "people go round walls and through gates" {
+    let g = people_field(.Dana, 36.5, 34.5)
+    for y in 28..50u64 { let _ = g.raise(if y == 41 { .Gate } else { .Wall }, 40, y) }
+    assert send_all(mut g, 44.5, 34.5) is .None
+    assert_walk(mut g, 9.0)
+    assert people_gap(g.units[0], 44.5, 34.5) < 0.3
+}
+
+test "nobody can be sent where there's no way in" {
+    let g = people_field(.Dana, 36.5, 34.5)
+    for k in 0..7u64 {
+        let _ = g.raise(.Wall, 42 + k, 30)
+        let _ = g.raise(.Wall, 42 + k, 36)
+        if k > 0 && k < 6 {
+            let _ = g.raise(.Wall, 42, 30 + k)
+            let _ = g.raise(.Wall, 48, 30 + k)
+        }
+    }
+    assert send_all(mut g, 45.5, 33.5) == .Some(.Blocked)
+    people_run(mut g, 1.0)
+    assert people_gap(g.units[0], 36.5, 34.5) < 0.01
+}
+
+test "sent onto a building, people stop beside it" {
+    let g = people_field(.Dana, 40.0, 40.0)
+    let _ = g.raise(.Bunkhouse, 48, 40)
+    assert send_all(mut g, 49.2, 41.1) is .None
+    assert_walk(mut g, 5.0)
+    assert g.units[0].route is .None
+    assert people_gap(g.units[0], 49.0, 41.0) < 3.0
+}
+
+test "a wall built across the way sends people round it" {
+    let g = people_field(.Dana, 36.5, 34.5)
+    assert send_all(mut g, 46.5, 34.5) is .None
+    people_run(mut g, 0.5)
+    for y in 30..40u64 { let _ = g.raise(.Wall, 41, y) }
+    assert_walk(mut g, 8.0)
+    assert people_gap(g.units[0], 46.5, 34.5) < 0.3
+}
+
+test "somebody who gets walled in stops trying" {
+    let g = people_field(.Dana, 36.5, 34.5)
+    assert send_all(mut g, 50.5, 34.5) is .None
+    for k in 0..7u64 {
+        let _ = g.raise(.Wall, 33 + k, 31)
+        let _ = g.raise(.Wall, 33 + k, 37)
+        if k > 0 && k < 6 {
+            let _ = g.raise(.Wall, 33, 31 + k)
+            let _ = g.raise(.Wall, 39, 31 + k)
+        }
+    }
+    assert_walk(mut g, 3.0)
+    assert g.units[0].route is .None
+}
+
+test "orders to walk say why they can't be carried out" {
+    let g = people_field(.Dana, 40.0, 40.0)
+    assert send_all(mut g, -1.0, 40.0) == .Some(.OffMap)
+    assert g.send(0, [], 50.0, 40.0) == .Some(.NobodyThere)
+    assert g.send(0, [99], 50.0, 40.0) == .Some(.NobodyThere)
+    g.screen = .Leveling
+    assert send_all(mut g, 50.0, 40.0) == .Some(.NotPlaying)
+}
+
+test "a group stands loosely around the goal, each in their own spot" {
+    let g = guns_field()
+    for k in 0..12u64 { g.add_unit(.Guard, 36.0 + (k % 4).to_f32(), 40.0 + (k / 4).to_f32()) }
+    assert send_all(mut g, 50.0, 44.0) is .None
+    assert g.routes.len() == 1
+    people_run(mut g, 9.0)
+    for i in 0..12u64 {
+        assert g.units[i].route is .None
+        assert people_gap(g.units[i], 50.0, 44.0) < 3.0
+        for j in 0..i { assert people_gap(g.units[i], g.units[j].x, g.units[j].y) > 0.45 }
+    }
+}
+
+test "routes are used again, and never more than there are walkers" {
+    let g = people_field(.Dana, 40.0, 40.0)
+    for k in 0..20u64 { assert send_all(mut g, 42.0 + k.to_f32() * 0.5, 45.0) is .None }
+    assert g.routes.len() == 1
+    for k in 0..12u64 { g.add_unit(.Guard, 40.0 + k.to_f32(), 42.0) }
+    for k in 0..13u64 {
+        assert g.send(0, [g.units[k].id], 40.0 + k.to_f32(), 58.0) is .None
+        assert g.routes.len() <= 13
+    }
+    people_run(mut g, 8.0)
+    for k in 0..13u64 { assert people_gap(g.units[k], 40.0 + k.to_f32(), 58.0) < 0.6 }
+}
+
+test "somebody else's order doesn't lead a walker astray" {
+    let g = people_field(.Dana, 40.0, 40.0)
+    g.add_unit(.Lead(.Ben), 40.0, 44.0)
+    assert send_all(mut g, 52.0, 40.0) is .None
+    assert g.send(0, [g.units[1].id], 40.0, 54.0) is .None
+    people_run(mut g, 5.0)
+    assert people_gap(g.units[0], 52.0, 40.0) < 0.3
+    assert people_gap(g.units[1], 40.0, 54.0) < 0.3
+}
+
+test "people don't stand in each other" {
+    let g = guns_field()
+    for _ in 0..5u64 { g.add_unit(.Guard, 40.0, 40.0) }
+    people_run(mut g, 6.0)
+    for i in 0..5u64 {
+        for j in 0..i { assert people_gap(g.units[i], g.units[j].x, g.units[j].y) > 0.4 }
+    }
+}
+
+test "a standing hero shoots what's in range, 22 damage about three times a second" {
+    let g = people_field(.Dana, 40.0, 40.0)
+    let near = guns_target(mut g, 47.0, 40.0)
+    let far = guns_target(mut g, 40.0, 48.0)
+    people_run(mut g, 10.0)
+    let harm = guns_harm(g, near)
+    assert harm > 22.0 * 26.0 && harm < 22.0 * 32.0
+    assert guns_harm(g, far) == 0.0
+    assert g.ammo == 500.0
+    assert g.units[0].heading.abs() < 0.1
+}
+
+test "a guard shoots less far and less hard" {
+    let g = guns_field()
+    g.add_unit(.Guard, 40.0, 40.0)
+    let near = guns_target(mut g, 46.0, 40.0)
+    people_run(mut g, 10.0)
+    let harm = guns_harm(g, near)
+    assert harm > 11.0 * 17.0 && harm < 11.0 * 21.0
+    let far = guns_field()
+    far.add_unit(.Guard, 40.0, 40.0)
+    let i = guns_target(mut far, 47.0, 40.0)
+    people_run(mut far, 3.0)
+    assert guns_harm(far, i) == 0.0
+}
+
+test "people shoot less well on the move" {
+    let still = people_field(.Dana, 40.0, 40.0)
+    let a = guns_target(mut still, 44.0, 43.0)
+    people_run(mut still, 3.0)
+    let moving = people_field(.Dana, 38.0, 40.0)
+    let b = guns_target(mut moving, 44.0, 43.0)
+    assert send_all(mut moving, 50.0, 40.0) is .None
+    people_run(mut moving, 3.0)
+    assert guns_harm(moving, b) > 0.0
+    assert guns_harm(moving, b) < guns_harm(still, a) * 0.7
+}
+
+test "whoever walks over a crate gets what's in it, once" {
+    let g = people_field(.Dana, 40.0, 40.0)
+    g.crates.push(Crate { x: 44.0, y: 40.2, cash: 120.0 })
+    g.crates.push(Crate { x: 44.0, y: 50.0, cash: 70.0 })
+    let before = g.cash
+    assert send_all(mut g, 48.0, 40.0) is .None
+    people_run(mut g, 4.0)
+    assert g.crates[0].taken && !g.crates[1].taken
+    assert g.cash == before + 120.0
+    assert g.cues.contains(.Cash)
+    assert g.news.len() == 1 && g.news[0].contains("$$120")
+}
+
+test "wounds close slowly, once nothing has bitten for a while" {
+    let g = people_field(.Dana, 40.0, 40.0)
+    g.units[0].hp = 100.0
+    g.units[0].hurt = 0.3
+    people_run(mut g, 3.0)
+    assert g.units[0].hp == 100.0
+    people_run(mut g, 7.0)
+    let better = g.units[0].hp
+    assert better > 100.0 && better < 200.0
+    people_run(mut g, 200.0)
+    assert g.units[0].hp == 260.0
+}
+
+test "a hero with no health left is knocked out, not lost" {
+    let g = people_field(.Dana, 40.0, 40.0)
+    let zombie = guns_target(mut g, 44.0, 40.0)
+    assert send_all(mut g, 48.0, 40.0) is .None
+    g.units[0].hp = -4.0
+    people_run(mut g, 3.0)
+    assert g.units.len() == 1 && g.units[0].out
+    assert g.news.len() == 1 && g.news[0] == "Dana is knocked out. Back at dawn."
+    assert g.lost_people == 0
+    assert send_all(mut g, 44.0, 40.0) == .Some(.NobodyThere)
+    assert people_gap(g.units[0], 40.0, 40.0) < 0.01
+    assert guns_harm(g, zombie) == 0.0
+    g.units[0].hp -= 50.0
+    people_run(mut g, 20.0)
+    assert g.units[0].hp == 0.0 && g.units[0].out
+    assert g.news.len() == 1
+}
+
+test "a guard with no health left is lost, a backup just goes" {
+    let g = people_field(.Dana, 40.0, 40.0)
+    g.add_unit(.Guard, 42.0, 40.0)
+    g.add_unit(.Backup, 44.0, 40.0)
+    g.add_unit(.Guard, 46.0, 40.0)
+    g.units[1].hp = 0.0
+    g.units[2].hp = 0.0
+    people_run(mut g, STEP)
+    assert g.units.len() == 2
+    assert g.units[1].x == 46.0
+    assert g.lost_people == 1
+}
+
+test "a guard costs 50 dollars and a bed, and turns up beside headquarters" {
+    let g = guns_field()
+    g.cash = 120.0
+    assert g.hire_guard(0) is .None
+    assert g.hire_guard(0) is .None
+    assert g.cash == 20.0
+    assert g.hire_guard(0) == .Some(.NoCash)
+    assert g.crew() == 2.0
+    for u in g.units {
+        assert u.role == .Guard
+        assert !people_shut(g, u.x, u.y)
+        assert people_gap(u, 64.0, 64.0) < 7.0
+    }
+    assert people_gap(g.units[0], g.units[1].x, g.units[1].y) > 0.4
+}
+
+test "guards need beds, and there's a limit of 24" {
+    let g = guns_field()
+    g.cash = 10000.0
+    let hired: u64 = 0
+    while g.hire_guard(0) is .None && hired < 99 { hired += 1 }
+    assert hired == g.beds().to_u64()
+    assert g.hire_guard(0) == .Some(.NoCrew)
+    let _ = g.raise(.Bunkhouse, 50, 50)
+    let _ = g.raise(.Bunkhouse, 53, 50)
+    while g.hire_guard(0) is .None && hired < 99 { hired += 1 }
+    assert hired == 24
+    assert g.hire_guard(0) == .Some(.Full)
+    g.screen = .Leveling
+    assert g.hire_guard(0) == .Some(.NotPlaying)
+}
+
+test "at dawn everyone who was knocked out stands up at full health" {
+    let g = people_field(.Dana, 40.0, 40.0)
+    g.add_unit(.Lead(.Ben), 44.0, 40.0)
+    g.units[0].hp = 0.0
+    g.units[1].hp = 80.0
+    people_run(mut g, STEP)
+    g.wake_heroes()
+    assert !g.units[0].out && g.units[0].hp == 260.0
+    assert g.units[1].hp == 260.0
+    assert send_all(mut g, 48.0, 40.0) is .None
+}

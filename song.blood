@@ -1,0 +1,238 @@
+/// Everything the player hears, as plain tones. The page only has to play them.
+namespace mediajel_christmas
+
+@derive(Copy, Eq)
+pub enum Wave { Sine, Triangle, Square, Saw, Noise }
+
+@derive(Copy)
+pub struct Tone {
+    pub wave: Wave
+    pub from: f32
+    pub to: f32
+    pub len: f32
+    pub gain: f32
+    /// Seconds from now.
+    pub wait: f32 = 0.0
+}
+
+pub fn Wave.number(w: Wave) -> f32 {
+    match w {
+        .Sine => 0.0,
+        .Triangle => 1.0,
+        .Square => 2.0,
+        .Saw => 3.0,
+        .Noise => 4.0,
+    }
+}
+
+/// Numbers per tone in the list the page reads.
+pub const TONE_SIZE: u64 = 6
+
+/// "God Rest Ye Merry, Gentlemen", traditional, in E minor: semitones from middle A, and beats.
+const MELODY: [(i64, f32); 67] = [
+    (-5, 1.0),
+    (-5, 1.0), (2, 1.0), (2, 1.0), (0, 1.0), (-2, 1.0), (-3, 1.0), (-5, 1.0), (-7, 1.0),
+    (-5, 1.0), (-3, 1.0), (-2, 1.0), (0, 1.0), (2, 3.0), (-5, 1.0),
+    (-5, 1.0), (2, 1.0), (2, 1.0), (0, 1.0), (-2, 1.0), (-3, 1.0), (-5, 1.0), (-7, 1.0),
+    (-5, 1.0), (-3, 1.0), (-2, 1.0), (0, 1.0), (2, 3.0), (2, 1.0),
+    (3, 1.0), (0, 1.0), (2, 1.0), (3, 1.0), (5, 1.0), (7, 1.0), (2, 1.0), (0, 1.0),
+    (-2, 1.0), (-5, 1.0), (-3, 1.0), (-2, 1.0), (0, 2.0), (-2, 1.0), (0, 1.0),
+    (2, 2.0), (3, 1.0), (2, 1.0), (2, 1.0), (0, 1.0), (-2, 1.0), (-3, 1.0),
+    (-5, 2.0), (-2, 0.5), (-3, 0.5), (-5, 1.0), (0, 2.0), (-2, 1.0), (0, 1.0),
+    (2, 1.0), (3, 1.0), (5, 1.0), (7, 1.0), (2, 1.0), (0, 1.0), (-2, 1.0), (-3, 1.0),
+    (-5, 3.0),
+]
+
+/// The root of each bar's chord. Bars start after the one-beat pickup.
+const ROOTS: [i64; 19] = [-17, -21, -24, -22, -17, -21, -24, -17, -24, -17, -17, -19, -14, -22, -17, -24, -14, -22, -17]
+
+pub fn melody_beats() -> f32 {
+    let beats = 0.0
+    for i in 0..MELODY.len() { beats += MELODY[i].1 }
+    beats
+}
+
+pub fn pitch(semitones: i64) -> f32 { 440.0 * std.f32.pow(2.0, semitones.to_f32() / 12.0) }
+
+pub struct Band {
+    /// Beats into this time through the carol.
+    pub beat: f32 = 0.0
+    pub note: u64 = 0
+    pub note_at: f32 = 0.0
+    /// Half bars of bass played.
+    pub half: u64 = 0
+}
+
+/// Adds the notes that fall due in the next `seconds`.
+pub fn Band.play(mut b: Band, seconds: f32, tempo: f32, mut out: Vec<Tone>) {
+    b.beat += seconds * tempo / 60.0
+    let beat_len = 60.0 / tempo
+    while b.note_at <= b.beat {
+        let note = MELODY[b.note]
+        let len = note.1 * beat_len
+        out.push(Tone { wave: .Triangle, from: pitch(note.0 + 12), to: pitch(note.0 + 12), len: len * 1.1 + 0.15, gain: 0.05 })
+        out.push(Tone { wave: .Sine, from: pitch(note.0), to: pitch(note.0), len, gain: 0.05 })
+        b.note_at += note.1
+        b.note += 1
+        if b.note == MELODY.len() { b.rewind() }
+    }
+    while b.half < ROOTS.len() * 2 && 1.0 + b.half.to_f32() * 2.0 <= b.beat {
+        let fifth: i64 = if b.half % 2 == 1 { 7 } else { 0 }
+        let bass = pitch(ROOTS[b.half / 2] + fifth)
+        out.push(Tone { wave: .Triangle, from: bass, to: bass, len: beat_len * 1.6, gain: 0.075 })
+        b.half += 1
+    }
+}
+
+priv fn Band.rewind(mut b: Band) {
+    b.beat -= b.note_at
+    b.note_at = 0.0
+    b.note = 0
+    b.half = 0
+}
+
+priv fn bell(at: f32, semitones: i64, gain: f32) -> Tone {
+    Tone { wave: .Sine, from: pitch(semitones), to: pitch(semitones), len: 0.9, gain, wait: at }
+}
+
+pub const CUE_COUNT: u64 = 27
+
+pub fn Cue.index(c: Cue) -> u64 {
+    match c {
+        .Shoot => 0,
+        .Shell => 1,
+        .Boom => 2,
+        .Zap => 3,
+        .Frost => 4,
+        .Bite => 5,
+        .Groan => 6,
+        .Horn => 7,
+        .Place => 8,
+        .Sell => 9,
+        .Deny => 10,
+        .Collapse => 11,
+        .Cash => 12,
+        .Ability => 13,
+        .Sleigh => 14,
+        .Dawn => 15,
+        .Dusk => 16,
+        .Hurt => 17,
+        .Win => 18,
+        .Lose => 19,
+        .Click => 20,
+        .LevelUp => 21,
+        .Shriek => 22,
+        .Burst => 23,
+        .Charge => 24,
+        .Boss => 25,
+        .BossDown => 26,
+    }
+}
+
+/// Low and rough: this is no toy shop.
+priv fn growl(from: f32, to: f32, len: f32, gain: f32, wait: f32) -> Tone { Tone { wave: .Saw, from, to, len, gain, wait } }
+priv fn hiss(from: f32, to: f32, len: f32, gain: f32, wait: f32) -> Tone { Tone { wave: .Noise, from, to, len, gain, wait } }
+priv fn thud(from: f32, to: f32, len: f32, gain: f32) -> Tone { Tone { wave: .Sine, from, to, len, gain } }
+
+pub fn cue_tones(cue: Cue, mut out: Vec<Tone>) {
+    match cue {
+        .Shoot => out.push(hiss(3200.0, 500.0, 0.07, 0.09, 0.0)),
+        .Shell => {
+            out.push(thud(150.0, 60.0, 0.18, 0.2))
+            out.push(hiss(900.0, 200.0, 0.2, 0.1, 0.0))
+        }
+        .Boom => {
+            out.push(hiss(800.0, 40.0, 1.1, 0.4, 0.0))
+            out.push(thud(120.0, 30.0, 0.8, 0.45))
+        }
+        .Zap => {
+            out.push(Tone { wave: .Square, from: 1900.0, to: 120.0, len: 0.12, gain: 0.05 })
+            out.push(hiss(6000.0, 1500.0, 0.16, 0.08, 0.0))
+        }
+        .Frost => out.push(hiss(5200.0, 2400.0, 0.3, 0.05, 0.0)),
+        .Bite => out.push(hiss(700.0, 150.0, 0.12, 0.09, 0.0)),
+        .Groan => {
+            out.push(growl(92.0, 61.0, 0.7, 0.06, 0.0))
+            out.push(growl(97.0, 58.0, 0.6, 0.04, 0.05))
+        }
+        .Horn => {
+            for i in 0..2u64 {
+                let at = i.to_f32() * 1.3
+                out.push(growl(110.0, 108.0, 1.1, 0.12, at))
+                out.push(growl(165.0, 163.0, 1.1, 0.07, at))
+            }
+        }
+        .Place => {
+            out.push(thud(190.0, 70.0, 0.14, 0.22))
+            out.push(hiss(2400.0, 700.0, 0.1, 0.09, 0.04))
+        }
+        .Sell => out.push(Tone { wave: .Triangle, from: 420.0, to: 160.0, len: 0.25, gain: 0.1 }),
+        .Deny => out.push(Tone { wave: .Square, from: 130.0, to: 104.0, len: 0.16, gain: 0.06 }),
+        .Collapse => {
+            out.push(hiss(1300.0, 90.0, 1.0, 0.26, 0.0))
+            out.push(thud(90.0, 34.0, 0.7, 0.3))
+        }
+        .Cash => {
+            out.push(bell(0.0, 19, 0.05))
+            out.push(bell(0.07, 26, 0.05))
+        }
+        .Ability => {
+            out.push(growl(110.0, 330.0, 0.35, 0.08, 0.0))
+            out.push(bell(0.12, 7, 0.09))
+            out.push(bell(0.12, 14, 0.07))
+        }
+        .Sleigh => {
+            for i in 0..14u64 {
+                out.push(Tone { wave: .Sine, from: 2350.0, to: 2150.0, len: 0.09, gain: 0.06, wait: i.to_f32() * 0.11 })
+            }
+            out.push(hiss(200.0, 700.0, 1.6, 0.16, 0.0))
+        }
+        .Dawn => {
+            out.push(Tone { wave: .Sine, from: 220.0, to: 220.0, len: 2.2, gain: 0.12 })
+            out.push(bell(0.2, 2, 0.08))
+            out.push(bell(0.6, 7, 0.08))
+        }
+        .Dusk => {
+            out.push(Tone { wave: .Sine, from: 147.0, to: 146.0, len: 2.6, gain: 0.16 })
+            out.push(Tone { wave: .Sine, from: 155.6, to: 154.0, len: 2.4, gain: 0.07 })
+        }
+        .Hurt => out.push(growl(240.0, 120.0, 0.18, 0.07, 0.0)),
+        .Shriek => {
+            out.push(growl(900.0, 1500.0, 0.5, 0.05, 0.0))
+            out.push(growl(1340.0, 1010.0, 0.45, 0.03, 0.08))
+        }
+        .Burst => {
+            out.push(hiss(1100.0, 120.0, 0.35, 0.2, 0.0))
+            out.push(thud(140.0, 45.0, 0.3, 0.2))
+        }
+        .Charge => {
+            for i in 0..4u64 { out.push(hiss(400.0, 90.0, 0.07, 0.12, i.to_f32() * 0.13)) }
+        }
+        .Boss => {
+            out.push(growl(58.0, 41.0, 2.4, 0.2, 0.0))
+            out.push(growl(87.0, 61.0, 2.2, 0.1, 0.1))
+            out.push(bell(0.4, -17, 0.12))
+        }
+        .BossDown => {
+            out.push(growl(80.0, 24.0, 1.8, 0.18, 0.0))
+            out.push(bell(1.0, 2, 0.1))
+            out.push(bell(1.2, 9, 0.1))
+        }
+        .Win => {
+            let climb: [i64; 6] = [-5, 2, 7, 10, 14, 19]
+            for i in 0..climb.len() { out.push(bell(i.to_f32() * 0.16, climb[i], 0.12)) }
+        }
+        .Lose => {
+            let drop: [i64; 4] = [-5, -6, -7, -12]
+            for i in 0..drop.len() {
+                let note = pitch(drop[i] - 12)
+                out.push(growl(note, note * 0.97, 0.7, 0.1, i.to_f32() * 0.4))
+            }
+        }
+        .Click => out.push(hiss(3000.0, 1200.0, 0.03, 0.08, 0.0)),
+        .LevelUp => {
+            let climb: [i64; 4] = [2, 7, 11, 14]
+            for i in 0..climb.len() { out.push(bell(i.to_f32() * 0.07, climb[i], 0.14)) }
+        }
+    }
+}

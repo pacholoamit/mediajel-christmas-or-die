@@ -1,0 +1,455 @@
+namespace mediajel_christmas
+
+/// Open snow, HQ in the middle for power and people, plenty of ammo, nobody about.
+priv fn guns_field() -> Game {
+    let g = Game.new(7)
+    g.screen = .Playing
+    g.ground = Vec.filled(CELLS, .Snow)
+    g.sites = Vec.filled(CELLS, 0)
+    g.crates.clear()
+    g.zombies.clear()
+    let _ = g.raise(.Hq, 62, 62)
+    g.ammo = 500.0
+    g.time = 10.0
+    g
+}
+
+priv fn guns_run(mut g: Game, seconds: f32) {
+    for _ in 0..std.f32.round(seconds / STEP).to_u64() {
+        g.sort_herd()
+        g.step_guns()
+    }
+}
+
+/// Something too tough to die while a test counts hits.
+priv fn guns_target(mut g: Game, x: f32, y: f32) -> u64 {
+    g.add_zombie(.Krampus, x, y, .Biting)
+    let i = g.zombies.len() - 1
+    g.zombies[i].hp = 1000000.0
+    i
+}
+
+priv fn guns_harm(g: Game, i: u64) -> f32 { 1000000.0 - g.zombies[i].hp }
+
+/// Damage done in twelve seconds to one zombie six cells east of a lone gun.
+priv fn guns_output(mut g: Game, kind: Kind) -> f32 {
+    let b = g.raise(kind, 40, 40)
+    let i = guns_target(mut g, g.buildings[b].mid_x() + 6.0, g.buildings[b].mid_y())
+    guns_run(mut g, 12.0)
+    guns_harm(g, i)
+}
+
+priv fn guns_count(g: Game, kind: Fx) -> u64 { g.effects.count { e => e.kind == kind } }
+
+test "a nest shoots the nearest zombie and leaves alone what's out of range" {
+    let g = guns_field()
+    let _ = g.raise(.GunNest, 40, 40)
+    let near = guns_target(mut g, 45.0, 41.0)
+    let far = guns_target(mut g, 47.0, 41.0)
+    let away = guns_target(mut g, 41.0, 56.0)
+    guns_run(mut g, 3.0)
+    assert guns_harm(g, near) > 0.0
+    assert guns_harm(g, far) == 0.0 && guns_harm(g, away) == 0.0
+}
+
+test "a gun turns to its target before it fires" {
+    let g = guns_field()
+    let b = g.raise(.GunNest, 40, 40)
+    let west = guns_target(mut g, 35.0, 41.0)
+    guns_run(mut g, STEP)
+    assert guns_harm(g, west) == 0.0
+    assert g.buildings[b].aim != 0.0
+    guns_run(mut g, 1.0)
+    assert guns_harm(g, west) > 0.0
+    assert (g.buildings[b].aim.abs() - std.f32.PI).abs() < 0.1
+}
+
+test "a gun turns the short way round" {
+    let g = guns_field()
+    let b = g.raise(.GunNest, 40, 40)
+    g.buildings[b].aim = 3.0
+    let _ = guns_target(mut g, 36.0, 40.4)
+    guns_run(mut g, STEP * 2.0)
+    assert g.buildings[b].aim.abs() > 2.9
+}
+
+test "a gun follows its target between shots" {
+    let g = guns_field()
+    let b = g.raise(.GunNest, 40, 40)
+    let i = guns_target(mut g, 46.0, 41.0)
+    guns_run(mut g, 1.0)
+    let turns: u64 = 0
+    for _ in 0..12u64 {
+        g.zombies[i].y += 0.15
+        let before = g.buildings[b].aim
+        guns_run(mut g, STEP)
+        if g.buildings[b].aim > before { turns += 1 }
+    }
+    assert turns >= 11
+}
+
+test "a nest with zombies on every side keeps firing" {
+    let g = guns_field()
+    let b = g.raise(.GunNest, 40, 40)
+    for k in 0..24u64 {
+        let (s, c) = std.f32.sin_cos(k.to_f32() * 0.2618)
+        let _ = guns_target(mut g, 41.0 + c * 1.5, 41.0 + s * 1.5)
+    }
+    // Shoved about, so that the nearest one keeps changing.
+    for step in 0..300u64 {
+        for i in 0..g.zombies.len() { g.zombies[i].x += (if (step + i) % 2 == 0 { 0.02 } else { -0.02 }) }
+        guns_run(mut g, STEP)
+    }
+    let harm = 0.0
+    for i in 0..g.zombies.len() { harm += guns_harm(g, i) }
+    let plan = g.buildings[b].kind.plan()
+    assert harm >= 0.7 * plan.damage * 10.0 / plan.reload
+}
+
+test "the dead are no target and a fallen gun doesn't shoot" {
+    let g = guns_field()
+    let b = g.raise(.GunNest, 40, 40)
+    let dead = guns_target(mut g, 44.0, 41.0)
+    let alive = guns_target(mut g, 46.0, 41.0)
+    g.zombies[dead].hp = 0.0
+    guns_run(mut g, 2.0)
+    assert g.zombies[dead].hp == 0.0
+    let harm = guns_harm(g, alive)
+    assert harm > 0.0
+    g.buildings[b].up = false
+    guns_run(mut g, 2.0)
+    assert guns_harm(g, alive) == harm
+}
+
+test "a nest fires at about the rate and damage of its plan" {
+    let g = guns_field()
+    let harm = guns_output(mut g, .GunNest)
+    let plan = Kind.plan(.GunNest)
+    let expected = plan.damage * 12.0 / plan.reload
+    assert harm > expected * 0.85 && harm < expected * 1.05
+}
+
+test "shots cost ammo, and without ammo a nest fires at half speed" {
+    let full = guns_field()
+    let normal = guns_output(mut full, .GunNest)
+    assert full.ammo < 500.0
+    let empty = guns_field()
+    empty.ammo = 0.0
+    let slow = guns_output(mut empty, .GunNest)
+    assert empty.ammo == 0.0
+    assert (slow / normal - 0.5).abs() < 0.06
+}
+
+test "a sentry needs no ammo" {
+    let g = guns_field()
+    let normal = guns_output(mut g, .Sentry)
+    assert g.ammo == 500.0
+    let empty = guns_field()
+    empty.ammo = 0.0
+    assert guns_output(mut empty, .Sentry) == normal
+}
+
+test "a town short of power slows the guns that draw it, and no others" {
+    let powered = guns_field()
+    let dark = guns_field()
+    for k in 0..6u64 { let _ = dark.raise(.Accounts, 20 + k * 3, 20) }
+    let short = dark.output()
+    assert short < 1.0
+    let frost = guns_output(mut powered, .FrostCannon)
+    let slow = guns_output(mut dark, .FrostCannon)
+    assert slow < frost && slow > 0.0
+    let nest = guns_field()
+    let dim = guns_field()
+    for k in 0..6u64 { let _ = dim.raise(.Accounts, 20 + k * 3, 20) }
+    assert guns_output(mut nest, .GunNest) == guns_output(mut dim, .GunNest)
+}
+
+test "rally fires 60 percent faster and double shifts 25" {
+    let g = guns_field()
+    assert g.fire_rate() == 1.0
+    g.gifts.push(.DoubleShifts)
+    assert (g.fire_rate() - 1.25).abs() < 0.001
+    g.rally = 5.0
+    assert (g.fire_rate() - 2.0).abs() < 0.001
+    let calm = guns_field()
+    let normal = guns_output(mut calm, .GunNest)
+    let loud = guns_field()
+    loud.rally = 60.0
+    assert guns_output(mut loud, .GunNest) > normal * 1.35
+}
+
+test "hot loads add 35 percent damage" {
+    let plain = guns_field()
+    let normal = guns_output(mut plain, .Sentry)
+    let hot = guns_field()
+    hot.gifts.push(.HotLoads)
+    assert (guns_output(mut hot, .Sentry) / normal - 1.35).abs() < 0.01
+}
+
+test "long barrels reach further, for nests and sentries only" {
+    let g = guns_field()
+    let nest = Building { kind: .GunNest, x: 40, y: 40, hp: 1.0 }
+    let pit = Building { kind: .MortarPit, x: 40, y: 40, hp: 1.0 }
+    assert g.reach(nest) == Kind.plan(.GunNest).range
+    g.gifts.push(.LongBarrels)
+    assert g.reach(nest) == Kind.plan(.GunNest).range + 2.0
+    assert g.reach(pit) == Kind.plan(.MortarPit).range
+}
+
+test "a floodlight helps nests, sentries and tesla trees near it, at night" {
+    let g = guns_field()
+    let _ = g.raise(.Floodlight, 44, 40)
+    let nest = Building { kind: .GunNest, x: 40, y: 40, hp: 1.0 }
+    let tree = Building { kind: .TeslaTree, x: 40, y: 40, hp: 1.0 }
+    let pit = Building { kind: .MortarPit, x: 40, y: 40, hp: 1.0 }
+    let far = Building { kind: .GunNest, x: 60, y: 40, hp: 1.0 }
+    let base = Kind.plan(.GunNest).range
+    assert g.reach(nest) == base
+    g.time = DUSK + 1.0
+    assert (g.reach(nest) - base * 1.2).abs() < 0.001
+    assert (g.reach(tree) - Kind.plan(.TeslaTree).range * 1.2).abs() < 0.001
+    assert g.reach(pit) == Kind.plan(.MortarPit).range
+    assert g.reach(far) == base
+}
+
+test "a floodlight follows the nearest zombie and does it no harm" {
+    let g = guns_field()
+    let light = g.raise(.Floodlight, 40, 40)
+    let i = guns_target(mut g, 40.5, 46.5)
+    guns_run(mut g, 2.0)
+    assert (g.buildings[light].aim - std.f32.HALF_PI).abs() < 0.1
+    assert guns_harm(g, i) == 0.0
+    assert g.cues.is_empty() && g.effects.is_empty() && g.shots.is_empty()
+}
+
+test "a nest under a floodlight shoots what it couldn't reach by day" {
+    let g = guns_field()
+    let _ = g.raise(.GunNest, 40, 40)
+    let _ = g.raise(.Floodlight, 43, 40)
+    let i = guns_target(mut g, 51.5, 41.0)
+    guns_run(mut g, 2.0)
+    assert guns_harm(g, i) == 0.0
+    g.time = DUSK + 1.0
+    guns_run(mut g, 2.0)
+    assert guns_harm(g, i) > 0.0
+}
+
+test "frost slows the zombies around its target and hurts them a little" {
+    let g = guns_field()
+    let _ = g.raise(.FrostCannon, 40, 40)
+    let hit = guns_target(mut g, 45.0, 41.0)
+    let beside = guns_target(mut g, 45.5, 42.0)
+    let apart = guns_target(mut g, 45.0, 47.0)
+    guns_run(mut g, 1.0)
+    assert g.zombies[hit].cold > 1.5 && g.zombies[hit].cold <= 2.0
+    assert g.zombies[beside].cold > 1.5
+    assert g.zombies[apart].cold == 0.0
+    assert guns_harm(g, hit) > 0.0 && guns_harm(g, beside) > 0.0 && guns_harm(g, hit) < 30.0
+}
+
+test "deep freeze keeps them cold twice as long" {
+    let g = guns_field()
+    g.gifts.push(.DeepFreeze)
+    let _ = g.raise(.FrostCannon, 40, 40)
+    let hit = guns_target(mut g, 45.0, 41.0)
+    guns_run(mut g, 1.0)
+    assert g.zombies[hit].cold > 3.0
+}
+
+test "a mortar aims for the thick of the crowd, not the nearest" {
+    let g = guns_field()
+    let _ = g.raise(.MortarPit, 40, 40)
+    let lone = guns_target(mut g, 47.0, 41.0)
+    for k in 0..12u64 { let _ = guns_target(mut g, 53.0 + (k % 4).to_f32() * 0.5, 50.0 + (k / 4).to_f32() * 0.5) }
+    guns_run(mut g, 4.0)
+    assert guns_harm(g, lone) == 0.0
+    for i in 1..13u64 { assert guns_harm(g, i) > 0.0 }
+}
+
+test "a shell is in the air for more than a second" {
+    let g = guns_field()
+    let _ = g.raise(.MortarPit, 40, 40)
+    let i = guns_target(mut g, 52.0, 41.0)
+    let flown: f32 = 0.0
+    for _ in 0..90u64 {
+        if guns_harm(g, i) > 0.0 { break }
+        guns_run(mut g, STEP)
+        if g.shots.is_empty() { continue }
+        flown += STEP
+    }
+    assert guns_harm(g, i) > 0.0
+    assert flown > 1.0 && flown < 1.6
+}
+
+test "a mortar can't hit what's too close or too far" {
+    let g = guns_field()
+    let _ = g.raise(.MortarPit, 40, 40)
+    let close = guns_target(mut g, 43.0, 41.0)
+    let far = guns_target(mut g, 63.5, 41.0)
+    guns_run(mut g, 6.0)
+    assert guns_harm(g, close) == 0.0 && guns_harm(g, far) == 0.0
+}
+
+test "a mortar leads zombies on the move" {
+    let g = guns_field()
+    let _ = g.raise(.MortarPit, 40, 40)
+    let i = guns_target(mut g, 54.0, 32.0)
+    let pace = 3.3 * STEP
+    for _ in 0..180u64 {
+        g.zombies[i].y += pace
+        g.zombies[i].dy = pace
+        guns_run(mut g, STEP)
+    }
+    assert guns_harm(g, i) > 0.0
+}
+
+test "cluster shells widen a mortar's blast" {
+    let g = guns_field()
+    g.gifts.push(.ClusterShells)
+    let _ = g.raise(.MortarPit, 40, 40)
+    let _ = guns_target(mut g, 52.0, 41.0)
+    guns_run(mut g, 1.0)
+    assert (g.shots[0].splash - Kind.plan(.MortarPit).splash * 1.35).abs() < 0.001
+}
+
+test "with jenny, mortars and strikes are ready 25 percent sooner" {
+    let alone = guns_field()
+    let normal = guns_output(mut alone, .MortarPit)
+    let helped = guns_field()
+    helped.units.push(Unit { role: .Lead(.Jenny), x: 64.0, y: 70.0, hp: 1.0, full: 1.0, out: true })
+    assert guns_output(mut helped, .MortarPit) > normal * 1.15
+    assert helped.strike(.GiftBomb, 40.0, 40.0) is .None
+    assert (helped.bomb_rest - Strike.rest(.GiftBomb) * 0.75).abs() < 0.01
+}
+
+test "lightning jumps to six zombies, ten with high voltage" {
+    for wired in [false, true] {
+        let g = guns_field()
+        if wired { g.gifts.push(.HighVoltage) }
+        let _ = g.raise(.TeslaTree, 40, 40)
+        for k in 0..14u64 { let _ = guns_target(mut g, 44.0 + k.to_f32() * 1.2, 41.0) }
+        for _ in 0..60u64 { if guns_harm(g, 0) == 0.0 { guns_run(mut g, STEP) } }
+        let struck: u64 = 0
+        for i in 0..14u64 { if guns_harm(g, i) > 0.0 { struck += 1 } }
+        assert struck == (if wired { 10 } else { 6 })
+        assert guns_harm(g, 0) == Kind.plan(.TeslaTree).damage
+        assert guns_count(g, .Zap) == struck
+    }
+}
+
+test "each bolt starts where the last one ended, the first at the top of the tree" {
+    let g = guns_field()
+    let _ = g.raise(.TeslaTree, 40, 40)
+    for k in 0..4u64 { let _ = guns_target(mut g, 44.0 + k.to_f32() * 1.2, 41.0) }
+    for _ in 0..60u64 { if guns_count(g, .Zap) == 0 { guns_run(mut g, STEP) } }
+    let x = 41.0
+    let y = 41.0
+    let links: u64 = 0
+    for e in g.effects {
+        if e.kind != .Zap { continue }
+        assert e.x == x && e.y == y
+        if links == 0 { assert e.z > 2.0 }
+        links += 1
+        x = e.x2
+        y = e.y2
+    }
+    assert links == 4
+}
+
+test "lightning doesn't jump a wide gap" {
+    let g = guns_field()
+    let _ = g.raise(.TeslaTree, 40, 40)
+    let near = guns_target(mut g, 45.0, 41.0)
+    let apart = guns_target(mut g, 53.0, 41.0)
+    guns_run(mut g, 2.0)
+    assert guns_harm(g, near) > 0.0 && guns_harm(g, apart) == 0.0
+}
+
+test "gunfire wakes sleepers nearby" {
+    let g = guns_field()
+    let _ = g.raise(.GunNest, 40, 40)
+    let _ = guns_target(mut g, 45.0, 41.0)
+    g.add_zombie(.Shambler, 41.0, 48.5, .Asleep)
+    g.add_zombie(.Shambler, 41.0, 60.0, .Asleep)
+    guns_run(mut g, 3.0)
+    assert g.zombies[1].mood != .Asleep
+    assert g.zombies[2].mood == .Asleep
+}
+
+test "strikes say why they can't happen" {
+    let g = guns_field()
+    assert g.strike(.GiftBomb, -3.0, 40.0) == .Some(.OffMap)
+    assert g.strike(.SleighRun, 40.0, 40.0) == .Some(.Locked)
+    assert g.strike(.GiftBomb, 40.0, 40.0) is .None
+    assert g.strike(.GiftBomb, 40.0, 40.0) == .Some(.NotReady)
+    g.bomb_rest = 0.0
+    g.screen = .Leveling
+    assert g.strike(.GiftBomb, 40.0, 40.0) == .Some(.NotPlaying)
+}
+
+test "a gift bomb does 320 damage where it lands, once, and is ready again after its rest" {
+    let g = guns_field()
+    let under = guns_target(mut g, 40.0, 40.0)
+    let apart = guns_target(mut g, 45.0, 40.0)
+    assert g.strike(.GiftBomb, 40.0, 40.0) is .None
+    assert guns_harm(g, under) == 0.0
+    g.cues.clear()
+    guns_run(mut g, 3.0)
+    assert guns_harm(g, under) == 320.0
+    assert g.cues.contains(.Boom)
+    assert guns_harm(g, apart) == 0.0
+    guns_run(mut g, Strike.rest(.GiftBomb))
+    assert g.strike(.GiftBomb, 40.0, 40.0) is .None
+}
+
+test "the sleigh drops ten blasts along a line from west to east" {
+    let g = guns_field()
+    g.day = 2
+    assert g.strike(.SleighRun, 60.0, 40.0) is .None
+    assert guns_count(g, .Sleigh) == 1
+    assert g.cues.contains(.Sleigh)
+    let drops: Vec<f32> = []
+    for s in g.shots {
+        assert s.to_y == 40.0
+        drops.push(s.to_x)
+    }
+    assert drops.len() == 10
+    for i in 1..10u64 { assert drops[i] > drops[i - 1] }
+    assert (drops[9] - drops[0] - 26.0).abs() < 0.01
+    let ends = guns_target(mut g, 48.0, 40.0)
+    let off = guns_target(mut g, 60.0, 46.0)
+    guns_run(mut g, 6.0)
+    assert g.shots.is_empty()
+    assert guns_harm(g, ends) > 0.0 && guns_harm(g, off) == 0.0
+    assert g.strike(.SleighRun, 60.0, 40.0) == .Some(.NotReady)
+}
+
+test "a sleigh run at the edge of the map drops nothing outside it" {
+    let g = guns_field()
+    g.day = 3
+    assert g.strike(.SleighRun, 3.0, 40.0) is .None
+    assert !g.shots.is_empty() && g.shots.len() < 10
+    for s in g.shots { assert on_map(s.to_x, s.to_y) }
+}
+
+test "effects end, and there are never more than 400" {
+    let g = guns_field()
+    for _ in 0..900u64 { g.effects.push(Effect { kind: .Dust, x: 5.0, y: 5.0, life: 0.4 }) }
+    guns_run(mut g, STEP)
+    assert g.effects.len() <= 400
+    guns_run(mut g, 1.0)
+    assert g.effects.is_empty()
+}
+
+test "rally, bounty, shake and the strike rests run out and stop at zero" {
+    let g = guns_field()
+    g.rally = 1.0
+    g.bounty = 1.0
+    g.bomb_rest = 1.0
+    g.sleigh_rest = 1.0
+    g.shake = 1.0
+    guns_run(mut g, 0.5)
+    assert g.rally > 0.3 && g.rally < 0.7
+    guns_run(mut g, 1.0)
+    assert g.rally == 0.0 && g.bounty == 0.0 && g.bomb_rest == 0.0 && g.sleigh_rest == 0.0 && g.shake == 0.0
+}

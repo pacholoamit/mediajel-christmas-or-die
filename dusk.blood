@@ -1,0 +1,116 @@
+/// How a night goes: they set out early enough to be there soon after dusk, the dark holds until they're beaten, and then
+/// day breaks.
+namespace mediajel_christmas
+
+/// Seconds after dusk when the first of them are at the edge of town.
+pub const FIRST_THERE: f32 = 14.0
+/// Nobody sets out before this second of the day. It's also when they look for their ways.
+const MUSTER: f32 = 8.0
+/// The last seconds of a night: it gets light, and whoever is left of a beaten swarm falls.
+pub const DAYBREAK: f32 = 8.0
+/// Day breaks once no more than one in this many of tonight's swarm is left.
+const ONE_IN: u64 = 20
+/// The longest night, in lengths of a planned one, and how long that keeps the clock standing still.
+const LONGEST: f32 = 1.5
+pub const DAWN_WAITS: f32 = 30.5
+
+/// How far the night is on its way to dawn. Overrun: it was the longest night, and the swarm is still there.
+@derive(Copy, Eq, Hash)
+pub enum Dawn { Away, Won, Overrun }
+
+/// Nights held so far. One counts from the moment its swarm is beaten.
+pub fn Game.nights_held(g: Game) -> u64 { g.day + (if g.foes.dawn == .Away { 0 } else { 1 }) }
+
+// ---- Setting out ----
+
+/// Gives everybody who comes tonight a place at the edge of the valley, and sends them off in time to be at the edge of
+/// town when it's their turn.
+pub fn Game.muster(mut g: Game) {
+    if g.foes.mustered || g.time < MUSTER { return }
+    g.foes.mustered = true
+    let ways = g.ways_to_edge()
+    for i in 0..g.arrivals.len() {
+        let a = g.arrivals[i]
+        // Whoever is late already comes as soon as there's room.
+        if a.at <= 0.0 { continue }
+        let (x, y) = calendar_edge_spot(mut g, a.side)
+        let luck = g.random()
+        let pace = g.pace_of(Zombie { breed: a.breed, x, y, hp: 1.0, luck }) / STEP
+        let walk = ways.walk_from(cell_at(x, y)) / pace
+        // Bosses don't show themselves by day.
+        let earliest = if a.breed.is_boss() { std.f32.max(g.time, DUSK) } else { g.time }
+        g.arrivals[i] = Arrival { at: std.f32.max(a.at - walk, earliest), x, y, luck, ..a }
+    }
+    // The last of them first, to the millisecond.
+    g.arrivals.sort_by { a, b => (b.at * 1000.0).to_u64().cmp((a.at * 1000.0).to_u64()) }
+}
+
+pub fn Game.release_arrivals(mut g: Game) {
+    while g.arrivals.len() > 0 && g.zombies.len() < MOST_ALIVE {
+        let next = g.arrivals[g.arrivals.len() - 1]
+        if next.at > g.time + g.foes.late { return }
+        g.arrivals.truncate(g.arrivals.len() - 1)
+        let (x, y) = if next.x < 0.0 { calendar_edge_spot(mut g, next.side) } else { (next.x, next.y) }
+        g.foes.met |= 1u64 << next.breed.index()
+        if next.breed.is_boss() {
+            g.add_boss(next.breed, x, y)
+        } else {
+            g.add_zombie(next.breed, x, y, .Walking)
+            if next.x >= 0.0 { g.zombies[g.zombies.len() - 1].luck = next.luck }
+        }
+    }
+}
+
+// ---- The dark ----
+
+/// Whether the clock stands still now, a moment before the first light.
+pub fn Game.holds_dark(g: Game) -> bool {
+    g.foes.dawn == .Away && g.time < DAY_LEN - DAYBREAK && g.time + STEP >= DAY_LEN - DAYBREAK
+}
+
+/// How many more must fall before day breaks. A boss counts for itself, see `boss_here`.
+pub fn Game.until_day(g: Game) -> u64 {
+    let few = g.tonight / ONE_IN
+    let left = g.left_tonight()
+    if left > few { left - few } else { 0 }
+}
+
+/// A boss who has come and isn't down yet.
+pub fn Game.boss_here(g: Game) -> Option<Breed> {
+    for z in g.zombies { if z.breed.is_boss() && z.hp > 0.0 { return .Some(z.breed) } }
+    .None
+}
+
+/// Looks, once a step at night, whether it's over.
+pub fn Game.watch_night(mut g: Game) {
+    if !g.is_night() { return }
+    if g.foes.dawn != .Away {
+        if g.foes.dawn == .Won { g.fall_in_light((g.time - DAY_LEN + DAYBREAK) / DAYBREAK * 1.1) }
+        return
+    }
+    if g.until_day() == 0 && g.boss_here() is .None && !g.arrivals.any({ a => a.breed.is_boss() }) {
+        g.arrivals.clear()
+        g.break_day(.Won, "Night ${g.day + 1} held. Day is breaking.")
+    } else if g.time + g.foes.late >= DUSK + (DAY_LEN - DUSK) * LONGEST {
+        g.break_day(.Overrun, "Day is breaking, and ${g.left_tonight()} of them are still coming.")
+    }
+}
+
+priv fn Game.break_day(mut g: Game, dawn: Dawn, move news: str) {
+    g.foes.dawn = dawn
+    g.time = std.f32.max(g.time, DAY_LEN - DAYBREAK)
+    g.news.push(news)
+}
+
+/// The last few of a beaten swarm don't survive the light, one after the other.
+priv fn Game.fall_in_light(mut g: Game, light: f32) {
+    g.by(.Other)
+    for i in 0..g.zombies.len() {
+        let z = g.zombies[i]
+        if z.hp <= 0.0 || z.mood == .Asleep || z.luck > light { continue }
+        // Nobody is close enough to a bloater by then to deserve what it does when it bursts.
+        if z.breed == .Bloater { g.zombies[i].act = .Spent }
+        g.zombies[i].hp = 0.0
+        g.credit(i)
+    }
+}

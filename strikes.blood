@@ -1,0 +1,60 @@
+/// Santa's help from above: one gift bomb, or a whole sleigh of them.
+namespace mediajel_christmas
+
+const BOMB_DAMAGE: f32 = 320.0
+const BOMB_SPLASH: f32 = 3.6
+const SLEIGH_DAY: u64 = 2
+const SLEIGH_DROPS: u64 = 10
+const SLEIGH_DAMAGE: f32 = 180.0
+const SLEIGH_SPLASH: f32 = 3.0
+const SLEIGH_LINE: f32 = 26.0
+/// How far the sleigh flies before its first drop and after its last.
+const SLEIGH_RUN_UP: f32 = 8.0
+const SLEIGH_TIME: f32 = 2.4
+const SLEIGH_HEIGHT: f32 = 7.0
+
+pub fn Strike.rest(s: Strike) -> f32 { if s == .GiftBomb { 28.0 } else { 90.0 } }
+
+pub fn Game.strike(mut g: Game, which: Strike, x: f32, y: f32) -> Option<Refusal> {
+    if g.screen != .Playing { return .Some(.NotPlaying) }
+    if !on_map(x, y) { return .Some(.OffMap) }
+    if which == .SleighRun && g.day < SLEIGH_DAY { return .Some(.Locked) }
+    let rest = if which == .GiftBomb { g.bomb_rest } else { g.sleigh_rest }
+    if rest > 0.0 { return .Some(.NotReady) }
+    match which {
+        .GiftBomb => {
+            g.bomb_rest = strike_rest(g, which)
+            let splash = BOMB_SPLASH * g.splash_bonus() * g.with(.Cleo, 1.2)
+            g.shots.push(Shot { kind: .GiftBomb, x, y, z: 26.0, to_x: x, to_y: y, age: 0.0, flight: 1.1, damage: BOMB_DAMAGE, splash, by: g.report.hand })
+            g.cues.push(.Shell)
+        }
+        .SleighRun => {
+            g.sleigh_rest = strike_rest(g, which)
+            g.send_sleigh(x, y)
+        }
+    }
+    .None
+}
+
+/// A pass from west to east. Each drop leaves as the sleigh flies over its spot.
+pub fn Game.send_sleigh(mut g: Game, x: f32, y: f32, drops: u64 = SLEIGH_DROPS) {
+    let start = x - SLEIGH_LINE * 0.5
+    let whole = SLEIGH_LINE + SLEIGH_RUN_UP * 2.0
+    let splash = SLEIGH_SPLASH * g.splash_bonus() * g.with(.Cleo, 1.2)
+    g.effects.push(Effect { kind: .Sleigh, x: start - SLEIGH_RUN_UP, y, z: SLEIGH_HEIGHT, x2: start + SLEIGH_LINE + SLEIGH_RUN_UP, y2: y, life: SLEIGH_TIME })
+    for i in 0..drops {
+        let along = SLEIGH_LINE * i.to_f32() / (drops - 1).to_f32()
+        let spot = start + along
+        if !on_map(spot, y) { continue }
+        let wait = SLEIGH_TIME * (SLEIGH_RUN_UP + along) / whole
+        g.shots.push(Shot { kind: .GiftBomb, x: spot, y, z: SLEIGH_HEIGHT, to_x: spot, to_y: y, age: - wait, flight: 0.7, damage: SLEIGH_DAMAGE, splash, by: g.report.hand })
+    }
+    g.cues.push(.Sleigh)
+}
+
+pub fn strike_rest(g: Game, which: Strike) -> f32 {
+    let help: f32 = if g.leads(.Jenny) { 0.75 } else { 1.0 }
+    if g.leads(.SaintNick) { help *= 0.75 }
+    let fast = std.f32.pow(0.6, g.gift_share(.FastSleigh))
+    which.rest() * help * fast * g.with(.Nerisa, 0.85)
+}

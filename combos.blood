@@ -1,0 +1,102 @@
+/// Combos: a hero and the right contractors beside them, with the same player, change what the hero's ability does.
+namespace mediajel_christmas
+
+@derive(Copy, Eq)
+pub enum Combo {
+    TokenBurn, OnDeck, OnTheBooks, FullBench, ZeroDowntime, ChainReaction, AgentSwarm, FullFlight, Upfronts, Showstopper,
+    ViralLoop, FullCoverage, WhiteGlove, LiveDeploy, ReleaseTrain, PaidInFull, EnterprisePlan, Overtime, OpenEnrollment,
+    DeepCrawl, TopResult, Roadblock, HostileTakeover,
+}
+
+pub const COMBO_COUNT: u64 = 23
+const COMBOS: [Combo; 23] = [
+    .TokenBurn, .OnDeck, .OnTheBooks, .FullBench, .ZeroDowntime, .ChainReaction, .AgentSwarm, .FullFlight, .Upfronts, .Showstopper,
+    .ViralLoop, .FullCoverage, .WhiteGlove, .LiveDeploy, .ReleaseTrain, .PaidInFull, .EnterprisePlan, .Overtime, .OpenEnrollment,
+    .DeepCrawl, .TopResult, .Roadblock, .HostileTakeover,
+]
+
+/// Who it takes.
+pub struct Cast {
+    pub hero: Hero
+    pub mates: Vec<Mate>
+}
+
+pub fn Combo.cast(c: Combo) -> Cast {
+    match c {
+        .TokenBurn => Cast { hero: .Jake, mates: [.Pacholo] },
+        .OnDeck => Cast { hero: .Jake, mates: [.Sean, .Ramon] },
+        .OnTheBooks => Cast { hero: .Sadie, mates: [.Cherry] },
+        .FullBench => Cast { hero: .Sadie, mates: [.Ramzel, .Kim] },
+        .ZeroDowntime => Cast { hero: .Dana, mates: [.JohnJoseph] },
+        .ChainReaction => Cast { hero: .Dana, mates: [.JC, .Verdel] },
+        .AgentSwarm => Cast { hero: .Dana, mates: [.Pacholo, .Sean] },
+        .FullFlight => Cast { hero: .Jenny, mates: [.Benedict] },
+        .Upfronts => Cast { hero: .Jenny, mates: [.Nerisa, .Royce] },
+        .Showstopper => Cast { hero: .Cortney, mates: [.Cleo] },
+        .ViralLoop => Cast { hero: .Cortney, mates: [.Lal, .Kai] },
+        .FullCoverage => Cast { hero: .Megan, mates: [.Kim] },
+        .WhiteGlove => Cast { hero: .Megan, mates: [.Dorothy, .Robert] },
+        .LiveDeploy => Cast { hero: .Ben, mates: [.Sean] },
+        .ReleaseTrain => Cast { hero: .Ben, mates: [.Verdel, .Russell] },
+        .PaidInFull => Cast { hero: .Hannah, mates: [.Cherry] },
+        .EnterprisePlan => Cast { hero: .Hannah, mates: [.Royce, .Kai] },
+        .Overtime => Cast { hero: .Jesuscita, mates: [.Dorothy] },
+        .OpenEnrollment => Cast { hero: .Jesuscita, mates: [.Cherry, .Kim] },
+        .DeepCrawl => Cast { hero: .Lauren, mates: [.JackyLou] },
+        .TopResult => Cast { hero: .Lauren, mates: [.Tim, .Lal] },
+        .Roadblock => Cast { hero: .Ali, mates: [.Ramon] },
+        .HostileTakeover => Cast { hero: .Ali, mates: [.Mart, .Benedict] },
+    }
+}
+
+/// Whether somebody has this hero and all these contractors together.
+pub fn Game.has_combo(g: Game, c: Combo) -> bool {
+    let cast = c.cast()
+    for p in g.players {
+        if p.hero != cast.hero { continue }
+        return !cast.mates.any({ m => !p.mates.contains(m) })
+    }
+    false
+}
+
+/// `n` with the combo, otherwise nothing.
+pub fn Game.bonus(g: Game, c: Combo, n: f32) -> f32 { if g.has_combo(c) { n } else { 0.0 } }
+
+/// Name, what it adds, and a hint for those who haven't found it.
+pub fn Combo.words(c: Combo) -> (str, str, str) {
+    match c {
+        .TokenBurn => ("Token Burn", "Zombies dropped during All Hands give double experience.", "Somebody who learns fast."),
+        .OnDeck => ("All Hands on Deck", "All Hands costs no ammunition and lasts 5 seconds longer.", "One for the guns, one for the ammunition."),
+        .OnTheBooks => ("On the Books", "Every zombie the backup drops pays $$1.", "Somebody who sees that the money comes in."),
+        .FullBench => ("Full Bench", "Four more colleagues, and all of them stay until dawn.", "One who walks fast, one with more beds."),
+        .ZeroDowntime => ("Zero Downtime", "For 15 seconds everything runs without power.", "Somebody who keeps the servers up."),
+        .ChainReaction => ("Chain Reaction", "The burst jumps on through 20 more zombies.", "One for tesla trees, one for cheaper buildings."),
+        .AgentSwarm => ("Agent Swarm", "Twice as many drones, and every shot of theirs shocks.", "Drones, and somebody who loads them faster."),
+        .FullFlight => ("Full Flight", "Three more shells, and wider blasts.", "Somebody who plans in lines."),
+        .Upfronts => ("Upfronts", "Both strikes are ready 10 seconds sooner.", "One for the strikes, one for the gun nests."),
+        .Showstopper => ("Showstopper", "The flare blows up when it burns out.", "Somebody with a big idea."),
+        .ViralLoop => ("Viral Loop", "Everything near the flare takes 50% more damage.", "One for reach, one for the numbers."),
+        .FullCoverage => ("Full Coverage", "Two guards come to HQ and stay until dawn, for free.", "Somebody with a long list to call."),
+        .WhiteGlove => ("White Glove", "Buildings within reach can't be hurt for 6 seconds.", "One for deadlines, one for walls."),
+        .LiveDeploy => ("Live Deploy", "The sentry guns fire 40% faster.", "Somebody who reloads while it's running."),
+        .ReleaseTrain => ("Release Train", "The sentry guns stay until dawn.", "One who pushes, one who tests."),
+        .PaidInFull => ("Paid in Full", "Close the Deal pays $$1 more for every zombie.", "Somebody who sees that the money comes in."),
+        .EnterprisePlan => ("Enterprise Plan", "Lasts 8 seconds longer, and gun nests hit 25% harder meanwhile.", "One for the gun nests, one for the numbers."),
+        .Overtime => ("Overtime", "Guards fire 40% faster for 10 seconds.", "Somebody with an eye on deadlines."),
+        .OpenEnrollment => ("Open Enrollment", "One free guard with every payday.", "One for the money, one for the beds."),
+        .DeepCrawl => ("Deep Crawl", "The 40 nearest freeze for 3 seconds.", "Somebody who makes the frost last."),
+        .TopResult => ("Top Result", "Every gun reaches 25% farther for 10 seconds.", "One for firm walls, one for reach."),
+        .Roadblock => ("Roadblock", "Every gun fires 30% faster meanwhile.", "Somebody who brings ammunition."),
+        .HostileTakeover => ("Hostile Takeover", "The crowd at the walls fights itself for 5 seconds.", "One who slows the runners, one for the mortars."),
+    }
+}
+
+/// For the page: name, the number of its hero, the numbers of its contractors, what it adds, hint. Empty when there's no such combo.
+pub fn combo_line(i: u64) -> str {
+    if i >= COMBO_COUNT { return "" }
+    let (name, adds, hint) = COMBOS[i].words()
+    let cast = COMBOS[i].cast()
+    let mates = "${cast.mates[0].index()}"
+    for k in 1..cast.mates.len() { mates = "$mates,${cast.mates[k].index()}" }
+    "$name$TAB${cast.hero.index()}$TAB$mates$TAB$adds$TAB$hint"
+}

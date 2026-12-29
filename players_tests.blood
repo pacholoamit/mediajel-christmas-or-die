@@ -1,0 +1,151 @@
+namespace mediajel_christmas
+
+/// One player for each of these heroes.
+priv fn crew_of(heroes: [Hero]) -> Vec<Player> { [Player { hero: h } for h in heroes] }
+
+priv fn table(heroes: [Hero]) -> Game {
+    let g = Game.new(21)
+    g.start(crew_of(heroes))
+    g
+}
+
+/// Turns the page to the next morning, when there are cards to pick.
+priv fn morning(heroes: [Hero]) -> Game {
+    let g = table(heroes)
+    g.zombies.clear()
+    g.arrivals.clear()
+    g.time = DAY_LEN - STEP * 0.5
+    g.tick()
+    assert g.screen == .Leveling
+    g
+}
+
+/// The first of each row for one player.
+priv fn picks(mut g: Game, player: u64) {
+    while g.players[player].options.len() > 0 && g.screen == .Leveling {
+        g.take_upgrade(player, g.players[player].options[0].number())
+    }
+}
+
+priv fn everybody_picks(mut g: Game) { for i in 0..g.players.len() { picks(mut g, i) } }
+
+/// Ranks taken by everybody together, and gifts.
+priv fn taken(g: Game) -> u64 {
+    let n: u64 = 0
+    for r in g.ranks { n += r }
+    for p in g.players { for r in p.ranks { n += r } }
+    n + g.gifts.len()
+}
+
+priv fn ticks(mut g: Game, seconds: f32) { for _ in 0..(seconds / STEP).round().to_u64() { g.tick() } }
+
+test "a team is a hero and up to three contractors" {
+    let teams: [u8; 8] = [6, 0, 255, 20, 1, 255, 255, 255]
+    let players = read_teams(teams)
+    assert players.len() == 2
+    assert players[0].hero == .Ben && players[0].mates == [.Pacholo, .Lal]
+    assert players[1].hero == .Sadie && players[1].mates.is_empty()
+}
+
+test "nobody starts with a hero twice, an unknown hero, half a team, or seven players" {
+    let twice: [u8; 8] = [1, 255, 255, 255, 1, 255, 255, 255]
+    let unknown: [u8; 4] = [200, 255, 255, 255]
+    let half: [u8; 5] = [1, 255, 255, 255, 2]
+    let seven: Vec<u8> = []
+    for i in 0..7u8 { for n in [i, 255, 255, 255] { seven.push(n) } }
+    let none: [u8; 0] = []
+    assert read_teams(twice).is_empty() && read_teams(unknown).is_empty() && read_teams(half).is_empty()
+    assert read_teams(seven).is_empty() && read_teams(none).is_empty()
+}
+
+test "every player leads the hero they came with" {
+    let g = table([.Dana, .Ben])
+    assert g.units.len() == 2
+    assert g.units[g.lead_of(0) ?? 9].role == .Lead(.Dana)
+    assert g.units[g.lead_of(1) ?? 9].role == .Lead(.Ben)
+    assert g.lead_of(2) is .None
+}
+
+test "everybody picks from upgrades of their own, and the clock waits for the last" {
+    let g = morning([.Dana, .Ben, .Jake])
+    let bens = g.players[1].options.clone()
+    picks(mut g, 0)
+    assert g.has_picked(0) && !g.has_picked(1) && g.players[1].options == bens
+    let time = g.time
+    g.tick()
+    assert g.screen == .Leveling && g.time == time
+    picks(mut g, 1)
+    assert g.screen == .Leveling
+    picks(mut g, 2)
+    assert g.screen == .Playing && taken(g) == 6
+}
+
+test "what a player picks for their hero is theirs alone" {
+    let g = table([.Dana, .Ben])
+    g.learn(.Weapon, 1)
+    g.learn(.Firepower, 1)
+    assert g.rank(.Weapon, 1) == 1.0 && g.rank(.Weapon, 0) == 0.0
+    assert g.rank(.Firepower, 0) == 1.0
+}
+
+test "among several, the pick ends by itself after 20 seconds" {
+    let g = morning([.Dana, .Ben])
+    picks(mut g, 0)
+    g.take_upgrade(1, g.players[1].options[0].number())
+    ticks(mut g, 19.8)
+    assert g.screen == .Leveling && taken(g) == 3
+    ticks(mut g, 0.4)
+    assert g.screen == .Playing && taken(g) == 4
+}
+
+test "alone there's no hurry" {
+    let g = morning([.Dana])
+    ticks(mut g, 60.0)
+    assert g.screen == .Leveling && g.choice_left < 0.0
+}
+
+test "nobody waits for a player who left, and they still learn something" {
+    let g = table([.Dana, .Ben])
+    g.leave(1)
+    next_morning(mut g)
+    assert g.players[1].options.is_empty()
+    assert taken(g) == 2
+    picks(mut g, 0)
+    assert g.screen == .Playing
+}
+
+test "when the last one still choosing leaves, the game goes on" {
+    let g = morning([.Dana, .Ben])
+    picks(mut g, 0)
+    g.leave(1)
+    assert g.screen == .Playing && taken(g) == 4
+    next_morning(mut g)
+    assert !g.has_picked(0)
+    g.leave(0)
+    assert g.screen == .Playing
+}
+
+test "a hero whose player left still shoots, and takes orders again when they're back" {
+    let g = table([.Dana, .Ben])
+    let ben = g.units[g.lead_of(1) ?? 9]
+    assert g.carry_out(Order { player: 1, kind: 9 }) is .None
+    assert g.units.len() == 2 && !g.players[1].here
+    let go = Order { player: 1, kind: 3, x: ben.x, y: ben.y + 4.0, ids: [ben.id] }
+    assert g.carry_out(go) == .Some(.NobodyThere)
+    g.zombies.clear()
+    g.add_zombie(.Brute, ben.x, ben.y + 5.0, .Walking)
+    g.units[g.lead_of(0) ?? 9].hp = 0.0
+    let full = g.zombies[0].hp
+    ticks(mut g, 1.0)
+    assert g.zombies[0].hp < full
+    assert g.carry_out(Order { player: 1, kind: 10 }) is .None
+    assert g.carry_out(go) is .None
+}
+
+test "the score counts zombies stopped, and 500 for every night held" {
+    let g = table([.Dana])
+    assert g.score() == 0
+    g.killed = 37
+    g.day = 3
+    assert g.score() == 1537
+}

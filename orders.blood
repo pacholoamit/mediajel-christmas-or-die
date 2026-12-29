@@ -1,0 +1,68 @@
+/// Orders: the only way anybody changes a game that's going on. They travel, the game itself doesn't.
+namespace mediajel_christmas
+
+/// What a player wants done, just as it came in: any number in it may be nonsense.
+pub struct Order {
+    pub player: u64
+    /// 1 place, 2 sell, 3 send, 4 hire, 5 ability, 6 strike, 8 take a card, 9 leave, 10 come back,
+    /// 11 the skill of a contractor. 7 is no longer used.
+    pub kind: u32
+    /// Which building, strike, card or contractor.
+    pub which: u64 = 0
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    /// The people to send.
+    pub ids: Vec<u32> = []
+}
+
+/// Does what's ordered, or answers why not and leaves everything as it was.
+pub fn Game.carry_out(mut g: Game, o: Order) -> Option<Refusal> {
+    let who = o.player
+    if who >= g.players.len() || !(g.players[who].here || o.kind == 10) { return .Some(.NobodyThere) }
+    let hand = g.report.hand
+    let refused = g.obey(who, o)
+    if refused is .None { g.count_order(who, o.kind) } else { g.report.hand = hand }
+    refused
+}
+
+priv fn Game.obey(mut g: Game, who: u64, o: Order) -> Option<Refusal> {
+    match o.kind {
+        1 => g.place_at(kind_at(o.which), o.x, o.y),
+        2 => g.sell_at(o.x, o.y),
+        3 => g.send(who, o.ids, o.x, o.y),
+        4 => g.hire_guard(who),
+        5 => g.ability(who, o.x, o.y),
+        6 => {
+            g.by(.Strike, who)
+            g.strike(if o.which == 0 { .GiftBomb } else { .SleighRun }, o.x, o.y)
+        }
+        8 => g.take_upgrade(who, o.which),
+        9 => {
+            g.leave(who)
+            .None
+        }
+        10 => {
+            g.come_back(who)
+            .None
+        }
+        11 => g.use_skill(who, o.which, o.x, o.y),
+        _ => .Some(.NobodyThere),
+    }
+}
+
+/// What the answer to an order would be now, without doing anything.
+pub fn Game.would_refuse(g: Game, o: Order) -> Option<Refusal> {
+    let copy = g.clone()
+    copy.carry_out(o)
+}
+
+priv fn Game.place_at(mut g: Game, kind: Kind, x: f32, y: f32) -> Option<Refusal> {
+    if !on_map(x, y) { return .Some(.OffMap) }
+    let size = kind.plan().size
+    g.place(kind, corner(x, size), corner(y, size))
+}
+
+priv fn Game.sell_at(mut g: Game, x: f32, y: f32) -> Option<Refusal> {
+    if !on_map(x, y) { return .Some(.OffMap) }
+    g.sell(x.to_u64(), y.to_u64())
+}

@@ -1,0 +1,104 @@
+/// What the page tells about the swarm: every kind in words, the nights ahead, and the bosses that are here.
+namespace mediajel_christmas
+
+/// Its name, what it does, and what helps.
+pub fn Breed.words(b: Breed) -> (str, str, str) {
+    match b {
+        .Shambler => ("Shambler", "Slow, and there's always one more.", "Anything that shoots."),
+        .Runner => ("Runner", "Twice as fast as the rest.", "Walls, frost, and guns that are awake."),
+        .Brute => ("Brute", "Tears walls down with its hands.", "Mortars, tesla trees, a gift bomb."),
+        .Turned => ("Turned", "Lived in a bunkhouse until it fell.", "Keep the bunkhouses standing."),
+        .Bloater => ("Bloater", "Slow and swollen. Bursts when it drops and hurts everything around it, zombies too.", "Shoot it early, among its own."),
+        .Spitter => ("Spitter", "Stops six cells away and spits frozen bile over the wall, at guns and people.", "Long reach and mortars."),
+        .Caroler => ("Caroler", "Its shriek makes everyone around it 40% faster.", "Kill it first."),
+        .RiotSanta => ("Riot Santa", "Carries a shield. From the front, bullets do less than a third.", "Mortars, tesla trees, or a shot from the side."),
+        .Ram => ("Ram", "A dead reindeer. Runs at a wall in a straight line, hits hard, then stands there dazed.", "Several layers of wall, and frost."),
+        .Tunneler => ("Tunneler", "Goes under the first wall and comes up inside.", "Guns and people behind the wall."),
+        .GraveElf => ("Grave Elf", "Gets the dead back up, five at a time.", "Blasts on the bodies. Kill it first."),
+        .Butcher => ("The Butcher", "Walks straight for the nearest gun nest, hooks people and drags them off.", "Hit him hard and he lets go."),
+        .Krampus => ("Krampus", "Leaps over walls. His bell calls runners.", "Guns inside the walls, and everything you have."),
+        .Reindeer => ("The Dead Team", "Eight reindeer in harness. They charge through everything in a line, turn, and come again.", "Keep people out of the line. Shoot as they pass."),
+        .Colossus => ("The Snow Colossus", "Armoured in ice that only fire and blasts crack. Frosts guns over.", "Mortars, gift bombs, fire."),
+        .ChoirQueen => ("The Choir Queen", "Heals and hastens the whole swarm, behind a guard of riot Santas.", "Mortars and strikes. Get to her early."),
+    }
+}
+
+/// "the north", "the north and the east", "every side".
+pub fn Night.from_words(n: Night) -> str {
+    if n.sides() == 4 { return "every side" }
+    let names = ["the ${side_at(i).label()}" for i in 0..4 if n.comes_from(side_at(i))]
+    if names.len() == 1 { return "${names[0]}" }
+    let list = "${names[0]}"
+    for i in 1..names.len() { list = "$list${if i + 1 == names.len() { " and " } else { ", " }}${names[i]}" }
+    list
+}
+
+/// Ten numbers for tonight and for each night after it: number, date in December, how many come, the sides (bits: 1 north,
+/// 2 east, 4 south, 8 west), the main side, the bosses or -1 (two of them), kinds that are new (one bit each), and the
+/// swarm's health and speed next to the usual.
+pub fn night_numbers(g: Game, nights: u64) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for n in g.day + 1..g.day + 1 + nights {
+        let night = g.night(n)
+        for x in [
+            n.to_f32(), date_of(n).to_f32(), night.total.to_f32(), night.from.to_f32(), night.side.index().to_f32(),
+            boss_number(night, 0), boss_number(night, 1), night.news.to_f32(), night.health, night.pace,
+        ] { out.push(x) }
+    }
+    out
+}
+
+priv fn boss_number(n: Night, i: u64) -> f32 { if i < n.bosses.len() { n.bosses[i].index().to_f32() } else { -1.0 } }
+
+/// Five numbers for each kind of boss that's here: which, its share of health, of its ice or -1, and where it is.
+pub fn boss_numbers(g: Game) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for i in 0..BREED_COUNT {
+        let breed = breed_at(i)
+        if !breed.is_boss() || g.foes.here >> i & 1 == 0 { continue }
+        let hp: f32 = 0.0
+        let full: f32 = 0.0
+        let ice: f32 = -1.0
+        let x: f32 = 0.0
+        let y: f32 = 0.0
+        let n: f32 = 0.0
+        for z in g.zombies {
+            if z.breed != breed || z.hp <= 0.0 { continue }
+            hp += z.hp
+            full += z.full
+            if breed == .Colossus { ice = std.f32.max(ice, z.ice / (z.full * ICE)) }
+            x += z.x
+            y += z.y
+            n += 1.0
+        }
+        if n == 0.0 { continue }
+        // Reindeer that have fallen still count for the bar.
+        let whole = if breed == .Reindeer { full / n * TEAM.to_f32() } else { full }
+        for v in [i.to_f32(), std.f32.min(hp / whole, 1.0), ice, x / n, y / n] { out.push(v) }
+    }
+    out
+}
+
+/// For the page: name, what it does, what helps.
+pub fn breed_line(i: u64) -> str {
+    if i >= BREED_COUNT { return "" }
+    let (name, does, helps) = breed_at(i).words()
+    "$name$TAB$does$TAB$helps"
+}
+
+// ---- Calls from the page ----
+
+/// Fills `out` with ten numbers a night, for as many nights as fit. Answers how many.
+@export("mj_nights")
+pub fn mj_nights(h: u64, mut out: [f32]) -> u32 {
+    let nights = std.num.min(out.len() / 10, 60)
+    lend(std.hot.with_box_mut<Stage, Vec<f32>>(h) { s => night_numbers(s.game, nights) }, mut out) / 10
+}
+
+/// Five numbers for each boss that's here. Answers how many.
+@export("mj_bosses")
+pub fn mj_bosses(h: u64, mut out: [f32]) -> u32 { lend(std.hot.with_box_mut<Stage, Vec<f32>>(h) { s => boss_numbers(s.game) }, mut out) / 5 }
+
+/// The kinds that have come so far, one bit for each number.
+@export("mj_met")
+pub fn mj_met(h: u64) -> u32 { std.hot.with_box_mut<Stage, u32>(h) { s => s.game.foes.met.to_u32() } }

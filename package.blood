@@ -1,0 +1,5 @@
+Package {
+    name: "mediajel_christmas"
+    version: "0.1.0"
+    ffi: Ffi { symbols: ["mj_*"] }
+}

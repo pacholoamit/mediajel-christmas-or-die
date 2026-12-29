@@ -1,0 +1,125 @@
+/// How the swarm looks: a model for every kind, and until the page has it, an older one with a glow of its own colour.
+namespace mediajel_christmas
+
+/// Models from this number on may be missing. The page says which ones it has.
+const FIRST_NEW: u64 = 53
+
+/// Whether there's a model with this number to draw.
+pub fn View.has(v: View, mesh: u64) -> bool { mesh < FIRST_NEW || v.models >> (mesh - FIRST_NEW) & 1 == 1 }
+
+@derive(Copy)
+priv struct Looks {
+    mesh: u64
+    /// Drawn instead, this large, for as long as the model is missing.
+    stand_in: u64
+    size: f32
+    /// The colour that tells a kind from the others.
+    r: f32
+    g: f32
+    b: f32
+}
+
+priv fn Breed.looks(b: Breed, luck: f32) -> Looks {
+    let common = 30 + std.num.min((luck * 3.0).to_u64(), 2)
+    match b {
+        .Shambler | .Turned => Looks { mesh: common, stand_in: common, size: 1.0, r: 0.0, g: 0.0, b: 0.0 },
+        .Runner => Looks { mesh: 33, stand_in: 33, size: 1.0, r: 0.0, g: 0.0, b: 0.0 },
+        .Brute => Looks { mesh: 34, stand_in: 34, size: 1.0, r: 0.0, g: 0.0, b: 0.0 },
+        .Krampus => Looks { mesh: 35, stand_in: 35, size: 1.0, r: 0.0, g: 0.0, b: 0.0 },
+        .Bloater => Looks { mesh: 54, stand_in: 34, size: 0.85, r: 0.16, g: 0.34, b: 0.05 },
+        .Spitter => Looks { mesh: 55, stand_in: 31, size: 1.05, r: 0.03, g: 0.28, b: 0.36 },
+        .Caroler => Looks { mesh: 56, stand_in: 32, size: 1.05, r: 0.44, g: 0.27, b: 0.03 },
+        .RiotSanta => Looks { mesh: 57, stand_in: 30, size: 1.2, r: 0.42, g: 0.05, b: 0.03 },
+        .Ram => Looks { mesh: 58, stand_in: 33, size: 1.35, r: 0.42, g: 0.17, b: 0.02 },
+        .Tunneler => Looks { mesh: 59, stand_in: 33, size: 0.95, r: 0.2, g: 0.13, b: 0.05 },
+        .GraveElf => Looks { mesh: 60, stand_in: 30, size: 0.72, r: 0.08, g: 0.48, b: 0.16 },
+        .Butcher => Looks { mesh: 61, stand_in: 34, size: 1.6, r: 0.5, g: 0.04, b: 0.03 },
+        .Reindeer => Looks { mesh: 62, stand_in: 35, size: 0.55, r: 0.45, g: 0.1, b: 0.03 },
+        .Colossus => Looks { mesh: 63, stand_in: 34, size: 2.7, r: 0.12, g: 0.3, b: 0.42 },
+        .ChoirQueen => Looks { mesh: 64, stand_in: 32, size: 1.75, r: 0.36, g: 0.3, b: 0.5 },
+    }
+}
+
+/// The model to draw, how large, and whether it's a stand-in.
+priv fn View.model(v: View, l: Looks) -> (u64, f32, bool) {
+    if v.has(l.mesh) { (l.mesh, 1.0, false) } else { (l.stand_in, l.size, true) }
+}
+
+priv fn stride(z: Zombie) -> f32 {
+    if z.act == .Charging || z.act == .Leaping { return 2.0 }
+    if z.act == .Busy { return if z.breed == .Butcher { 1.0 } else { 3.0 } }
+    match z.mood {
+        .Asleep => 0.0,
+        .Biting => 3.0,
+        .Walking => if z.breed == .Runner { 2.0 } else { 1.0 },
+    }
+}
+
+pub fn View.draw_swarm(mut v: View, g: Game) {
+    // Drawn a little behind the simulation, so movement is smooth between steps.
+    let behind = 1.0 - std.f32.clamp(g.spare / STEP, 0.0, 1.0)
+    for z in g.zombies { if z.hp > 0.0 { v.draw_zombie(g, z, z.x - z.dx * behind, z.y - z.dy * behind) } }
+    for c in g.corpses {
+        let sunk = std.f32.max(c.age - 40.0, 0.0) * 0.12
+        let (mesh, size, _) = v.model(c.breed.looks(c.luck))
+        v.stand(Stand { mesh, x: c.x, y: c.y, height: -sunk, yaw: c.heading, scale: (0.94 + c.luck * 0.14) * size, clip: 4.0,
+            time: c.age, seed: c.luck })
+    }
+}
+
+priv fn View.draw_zombie(mut v: View, g: Game, z: Zombie, x: f32, y: f32) {
+    if z.act == .Under { return v.flat(Sprite { shape: 0.0, x, y, width: 1.5, length: 1.5, r: 0.02, g: 0.015, b: 0.01, a: 0.75 }) }
+    let looks = z.breed.looks(z.luck)
+    let (mesh, size, spare) = v.model(looks)
+    let pace = if z.stun > 0.0 { 0.0 } else if z.cold > 0.0 { 0.5 } else if z.rage > 0.0 { HURRY } else { 1.0 }
+    let icy = z.cold > 0.0 || z.stun > 0.0 && z.breed != .Ram || z.ice > 0.0
+    let tint = if z.hurt > 0.0 { 1.0 } else if icy { 2.0 } else { 0.0 }
+    let boss = z.breed.is_boss()
+    v.stand(Stand { mesh, x, y, height: z.lift(), yaw: z.heading, scale: (if boss { 1.0 } else { 0.94 + z.luck * 0.14 }) * size, clip: stride(z),
+        time: g.wall * pace * (0.85 + z.luck * 0.35) + z.luck * 11.0, tint, amount: if z.hurt > 0.0 { 0.6 } else { 0.7 }, seed: z.luck })
+    // A stand-in looks like any other, so its colour has to say what it is. Real models keep a trace of it.
+    let glow: f32 = if spare { 1.0 } else { 0.35 }
+    if looks.r + looks.g + looks.b > 0.0 {
+        v.flat(Sprite { shape: 0.0, x, y, height: z.lift() + 0.7 * size, width: 1.6 * size, length: 1.6 * size, r: looks.r * glow, g: looks.g * glow, b: looks.b * glow })
+    }
+    if spare && z.breed == .RiotSanta { v.draw_shield(z, x, y) }
+    if z.grip != 0 { v.draw_chain(g, z, x, y) }
+    if z.fire > 0.0 { v.draw_flame(x, y, z.breed.body().radius * size, g.wall + z.luck * 9.0) }
+    if boss && z.breed != .Reindeer {
+        v.bar(x, y, 4.0 + z.lift(), 2.6, z.hp / z.full, false)
+        if z.ice > 0.0 { v.bar(x, y, 4.3 + z.lift(), 2.6, z.ice / (z.full * ICE), true) }
+    }
+}
+
+/// Upright in front of him, from his left hand to his right.
+priv fn View.draw_shield(mut v: View, z: Zombie, x: f32, y: f32) {
+    let (ahead_y, ahead_x) = std.f32.sin_cos(z.heading)
+    v.flat(Sprite { shape: 13.0, x: x + ahead_x * 0.5 + ahead_y * 0.5, y: y + ahead_y * 0.5 - ahead_x * 0.5, height: 0.8, width: 1.1, length: 1.0,
+        turn: z.heading + PI * 0.5, r: 0.5, g: 0.58, b: 0.68, a: 0.85 })
+}
+
+/// From the Butcher to whoever hangs on his hook.
+priv fn View.draw_chain(mut v: View, g: Game, z: Zombie, x: f32, y: f32) {
+    for u in g.units {
+        if u.id != z.grip { continue }
+        v.flat(Sprite { shape: 13.0, x, y, height: 0.9, width: 0.14, length: std.f32.hypot(u.x - x, u.y - y),
+            turn: std.f32.atan2(u.y - y, u.x - x), r: 0.2, g: 0.18, b: 0.16, a: 1.0 })
+    }
+}
+
+/// Fire on something that burns.
+pub fn View.draw_flame(mut v: View, x: f32, y: f32, radius: f32, time: f32) {
+    for i in 0..3u64 {
+        let k = std.f32.fract(time * 1.7 + i.to_f32() / 3.0)
+        let wide = radius * 2.2 * (1.0 - k * 0.7)
+        let sway = std.f32.sin(time * 9.0 + i.to_f32() * 2.1) * 0.12
+        v.flat(Sprite { shape: 0.0, x: x + sway, y, height: 0.5 + k * 1.3, width: wide, length: wide, r: 1.9 * (1.0 - k), g: 0.7 * (1.0 - k) * (1.0 - k), b: 0.1 })
+    }
+}
+
+/// The page says that it has loaded a model.
+@export("mj_model")
+pub fn mj_model(h: u64, mesh: u32) {
+    if mesh.to_u64() < FIRST_NEW || mesh.to_u64() >= MESH_COUNT { return }
+    std.hot.with_box_mut<Stage, ()>(h) { s => s.view.models |= 1u64 << (mesh.to_u64() - FIRST_NEW) }
+}

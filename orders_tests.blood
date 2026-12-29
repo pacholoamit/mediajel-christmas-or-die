@@ -1,0 +1,183 @@
+namespace mediajel_christmas
+
+/// What each player may do, in an order like the ones that travel.
+priv fn order(player: u64, kind: u32, which: u64, x: f32, y: f32, move ids: Vec<u32>) -> Order { Order { player, kind, which, x, y, ids } }
+
+priv fn people_of(g: Game, player: u64) -> Vec<u32> { [u.id for u in g.units if u.owner == player] }
+
+/// Something between sensible and silly, from numbers the game itself never sees.
+priv fn some_order(g: Game, mut dice: Game) -> Order {
+    let player = dice.random_below(std.num.max(g.players.len(), 1))
+    let kind = [0u32, 1, 2, 3, 4, 5, 6, 7, 8, 11][dice.random_below(10)]
+    let which = match kind {
+        1 => dice.random_below(KIND_COUNT + 2),
+        8 => {
+            let options = g.players[player].options
+            if options.len() > 0 { options[dice.random_below(options.len())].number() } else { dice.random_below(UPGRADE_COUNT + GIFT_COUNT + 2) }
+        }
+        11 => dice.random_below(MATE_COUNT + 2),
+        _ => dice.random_below(4),
+    }
+    let x = 64.0 + (dice.random() - 0.5) * 44.0
+    let y = 64.0 + (dice.random() - 0.5) * 44.0
+    let whose = if dice.random() < 0.1 { dice.random_below(3) } else { player }
+    order(player, kind, which, x, y, people_of(g, whose))
+}
+
+/// Plays a game with hundreds of orders, and answers its number after every second.
+priv fn play_through(mut s: Stage, seed: u64, steps: u64, busy: bool) -> Vec<u32> {
+    let dice = Game { screen: .Title, seed: seed + 99 }
+    let looks = Game { screen: .Title, seed: 5 }
+    let teams = crew_of([.Dana, .Ben, .Jenny])
+    for i in 0..9u64 { teams[i / 3].mates.push(mate_at((seed + i) % MATE_COUNT)) }
+    s.start(seed, teams, if busy { 2 } else { 0 })
+    let out: Vec<u32> = []
+    for i in 0..steps {
+        if i % 6 == 0 {
+            let o = some_order(s.game, mut dice)
+            s.game.carry_out(o)
+        }
+        if i % 900 == 899 { s.game.carry_out(order(1, 9 + (i / 900 % 2).to_u32(), 0, 0.0, 0.0, [])) }
+        // Money and health from outside, so that the game is long and full.
+        s.game.cash += 1.0
+        s.game.buildings[0].hp = std.f32.max(s.game.buildings[0].hp, 3000.0)
+        s.tick()
+        if busy { look_about(mut s, mut looks) }
+        if i % 30 == 0 { out.push(s.game.fingerprint()) }
+    }
+    out
+}
+
+/// Everything a page does that must not matter.
+priv fn look_about(mut s: Stage, mut looks: Game) {
+    s.frame(looks.random() * 0.1)
+    s.game.spare = looks.random() * STEP
+    s.view.eye_x = looks.random() * MAP_F
+    s.view.reach = 5.0 + looks.random() * 40.0
+    s.view.at_x = looks.random() * 127.0
+    s.view.at_y = looks.random() * 127.0
+    s.view.aim = if looks.random() < 0.5 { .Build(kind_at(looks.random_below(KIND_COUNT))) } else { .Ability }
+    let x = looks.random() * MAP_F
+    let y = looks.random() * MAP_F
+    s.select_box(x - 20.0, y - 20.0, x + 20.0, y + 20.0, looks.random() < 0.5)
+    s.inspect(y, x)
+    let _ = s.game.would_refuse(order(looks.random_below(3), 1 + looks.random_below(8).to_u32(), looks.random_below(9), x, y, [1, 2, 3]))
+    if looks.random() < 0.1 { s.view.draw(s.game) }
+    s.game.news.clear()
+    s.cues.clear()
+}
+
+test "two copies stay the same whatever their pages do between the steps" {
+    let quiet = Stage.new(1)
+    // This page was open for a while and has another game behind it.
+    let busy = Stage.new(77)
+    busy.show_title()
+    for _ in 0..50u64 { busy.frame(0.03) }
+    busy.start(4, crew_of([.Dana]), 0)
+    for _ in 0..200u64 { busy.tick() }
+    let a = play_through(mut quiet, 12, 11000, false)
+    let b = play_through(mut busy, 12, 11000, true)
+    assert quiet.game.day >= 2 && quiet.game.built > 5 && quiet.game.killed > 20
+    for i in 0..a.len() { assert a[i] == b[i] }
+}
+
+test "the number tells games apart" {
+    let g = table([.Dana, .Ben])
+    let same = table([.Dana, .Ben])
+    assert g.fingerprint() == same.fingerprint()
+    g.wall += 5.0
+    g.spare = 0.01
+    g.cues.push(.Boom)
+    g.news.push("Hello.")
+    assert g.fingerprint() == same.fingerprint()
+    let before = g.fingerprint()
+    g.units[1].x += 0.0001
+    assert g.fingerprint() != before
+    same.zombies[3].luck += 0.0001
+    assert same.fingerprint() != before
+}
+
+test "nobody moves somebody else's people" {
+    let g = table([.Dana, .Ben])
+    let bens = people_of(g, 1)
+    assert g.carry_out(order(0, 3, 0, 60.0, 70.0, bens.clone())) == .Some(.NotYours)
+    assert g.carry_out(order(0, 3, 0, 60.0, 70.0, ids_of(g))) == .Some(.NotYours)
+    for u in g.units { assert u.route is .None }
+    assert g.carry_out(order(1, 3, 0, 60.0, 70.0, bens)) is .None
+}
+
+test "guards and backups answer to whoever called them" {
+    let g = table([.Dana, .Sadie])
+    assert g.carry_out(order(0, 4, 0, 0.0, 0.0, [])) is .None
+    assert people_of(g, 0).len() == 2
+    assert g.carry_out(order(1, 5, 0, 0.0, 0.0, [])) is .None
+    assert people_of(g, 1).len() == 7
+}
+
+test "everybody uses the ability of their own hero" {
+    let g = table([.Jake, .Ben])
+    assert g.carry_out(order(1, 5, 0, 64.0, 72.0, [])) is .None
+    assert g.units[0].rest == 0.0 && g.units[1].rest > 0.0
+    assert g.buildings.count({ b => b.kind == .Sentry }) == 3
+}
+
+test "nonsense is refused and changes nothing" {
+    let g = table([.Jake, .Ben])
+    let before = g.fingerprint()
+    let nan = 0.0f32 / 0.0
+    for kind in [0u32, 12, 4000000000] { assert g.carry_out(order(0, kind, 0, 64.0, 64.0, [])) is .Some(_) }
+    assert g.carry_out(order(2, 4, 0, 0.0, 0.0, [])) == .Some(.NobodyThere)
+    for kind in [1u32, 2, 3, 6] {
+        for bad in [nan, 1.0 / 0.0f32, -1.0, 128.0] {
+            assert g.carry_out(order(0, kind, 5, bad, 64.0, ids_of(g))) is .Some(_)
+            assert g.carry_out(order(1, kind, 5, 64.0, bad, ids_of(g))) is .Some(_)
+        }
+    }
+    assert g.carry_out(order(0, 1, 4000000000, 70.0, 70.0, [])) is .Some(_)
+    assert g.carry_out(order(0, 7, 4000000000, 0.0, 0.0, [])) is .Some(_)
+    assert g.carry_out(order(0, 8, 4000000000, 0.0, 0.0, [])) is .Some(_)
+    assert g.carry_out(order(1, 5, 0, nan, nan, [])) is .Some(_)
+    assert g.fingerprint() == before
+    // Nobody votes any more, not even in the morning.
+    let dawn = morning([.Jake, .Ben])
+    let cards = dawn.fingerprint()
+    for i in 0..4u64 { assert dawn.carry_out(order(0, 7, i, 0.0, 0.0, [])) is .Some(_) }
+    assert dawn.carry_out(order(0, 8, 4000000000, 0.0, 0.0, [])) == .Some(.NotReady)
+    assert dawn.fingerprint() == cards
+}
+
+test "asking first gives the same answer and does nothing" {
+    let g = table([.Jake, .Ben])
+    g.ground = Vec.filled(CELLS, .Snow)
+    let before = g.fingerprint()
+    let fine = order(0, 1, Kind.Bunkhouse.index(), 70.0, 64.0, [])
+    let far = order(0, 1, Kind.Bunkhouse.index(), 110.0, 64.0, [])
+    assert g.would_refuse(fine) is .None
+    assert g.would_refuse(far) == .Some(.TooFar)
+    assert g.fingerprint() == before
+    assert g.carry_out(fine) is .None
+    assert g.carry_out(far) == .Some(.TooFar)
+}
+
+test "the grid shows where a wall could stand" {
+    let g = table([.Jake])
+    g.cash = 9999.0
+    let v = View.new()
+    let grid: Vec<u8> = Vec.filled(CELLS, 9)
+    assert v.write_buildable(g, mut grid) == 1
+    assert v.write_buildable(g, mut grid) == 0
+    g.units.clear()
+    g.zombies.clear()
+    let open: u64 = 0
+    for y in 0..MAP {
+        for x in 0..MAP {
+            let fits = g.refusal(.Wall, x, y) is .None
+            assert (grid[cell(x, y)] == 1) == fits
+            if fits { open += 1 }
+        }
+    }
+    assert open > 100
+    g.raise(.Bunkhouse, 70, 64)
+    assert v.write_buildable(g, mut grid) == 1
+    assert grid[cell(70, 64)] == 0
+}

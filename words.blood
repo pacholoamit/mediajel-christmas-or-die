@@ -1,0 +1,358 @@
+/// Everything the player reads. The page only lays it out.
+namespace mediajel_christmas
+
+priv const TAB: str = "\t"
+priv const GUARD_COST: f32 = 50.0
+
+pub fn Kind.label(k: Kind) -> str {
+    match k {
+        .Hq => "MediaJel HQ",
+        .Bunkhouse => "Bunkhouse",
+        .Accounts => "Accounts office",
+        .Generator => "Generator",
+        .Armory => "Armory",
+        .Wall => "Compliance wall",
+        .Gate => "Gate",
+        .GunNest => "Ad ops gun nest",
+        .FrostCannon => "Design frost cannon",
+        .MortarPit => "DevOps mortar",
+        .TeslaTree => "Data tesla tree",
+        .Floodlight => "Floodlight",
+        .Sentry => "Sentry",
+    }
+}
+
+pub fn Kind.blurb(k: Kind) -> str {
+    match k {
+        .Hq => "The servers are in here. If it falls, it's over.",
+        .Bunkhouse => "Beds for eight people. If it falls, half of them turn.",
+        .Accounts => "Brings in cash for as long as somebody answers the phones.",
+        .Generator => "Diesel power for everything with a cable.",
+        .Armory => "Makes ammunition and stores 200 more.",
+        .Wall => "Plate steel and barbed wire. Drag to build a line.",
+        .Gate => "Lets your people through. Nobody else.",
+        .GunNest => "Heavy machine gun. Fast, and hungry for ammunition.",
+        .FrostCannon => "Freezing spray that halves the speed of a crowd.",
+        .MortarPit => "Shells the thickest part of the crowd. Can't hit anything close by.",
+        .TeslaTree => "Lightning that jumps from one to the next. Lots of power, no ammunition.",
+        .Floodlight => "Guns beside it see 20% farther at night.",
+        .Sentry => "Dropped by Ben. Runs out after 40 seconds.",
+    }
+}
+
+/// One building of the catalogue: name, cost now, crew, power, beds, size, what it does.
+pub fn catalogue_line(g: Game, k: Kind) -> str {
+    let plan = k.plan()
+    let power = plan.draw - plan.supply
+    "${k.label()}$TAB${whole(g.price(k))}$TAB${whole(plan.crew)}$TAB${whole(power)}$TAB${whole(plan.beds)}$TAB${plan.size}$TAB${k.blurb()}"
+}
+
+pub fn catalogue(g: Game) -> str {
+    let all = catalogue_line(g, kind_at(0))
+    for i in 1..KIND_COUNT { all = "$all\n${catalogue_line(g, kind_at(i))}" }
+    all
+}
+
+/// A number without its fraction, minus sign included.
+pub fn whole(n: f32) -> str {
+    if n <= -0.5 { return "-${(0.5 - n).to_u64()}" }
+    "${(std.f32.max(n, 0.0) + 0.5).to_u64()}"
+}
+
+pub fn refusal_words(i: u64) -> str {
+    match i {
+        0 => "",
+        1 => "Not while the clock is stopped.",
+        2 => "That's off the map.",
+        3 => "Something is in the way.",
+        4 => "Too far from town. Build next to another building first.",
+        5 => "Not enough cash.",
+        6 => "Not enough people. Build a bunkhouse.",
+        7 => "Not enough power. Build a generator.",
+        8 => "Not ready yet.",
+        9 => "The sleigh lands on 20 December.",
+        10 => "Nobody can do that right now.",
+        11 => "Somebody is standing there.",
+        12 => "That can't be sold.",
+        14 => "They take orders from somebody else.",
+        _ => "No room for more.",
+    }
+}
+
+pub fn Gift.words(g: Gift) -> (str, str) {
+    match g {
+        .HotLoads => ("Hot loads", "Every gun does 35% more damage."),
+        .DoubleShifts => ("Double shifts", "Every gun fires 25% faster."),
+        .SteelPlate => ("Steel plate", "Walls and gates take twice as much."),
+        .LongBarrels => ("Long barrels", "Gun nests and sentries reach 2 cells farther."),
+        .ClusterShells => ("Cluster shells", "Mortars and strikes hit a 35% wider area."),
+        .YearEndBonus => ("Year-end bonus", "$$600, now."),
+        .SecretSanta => ("Secret Santa", "30% more income."),
+        .BunkBeds => ("Bunk beds", "Two more people in every bunkhouse."),
+        .DeepFreeze => ("Deep freeze", "Frost lasts twice as long."),
+        .HighVoltage => ("High voltage", "Lightning jumps to four more."),
+        .FastSleigh => ("Fast sleigh", "Strikes are ready 40% sooner."),
+        .NightCrew => ("Night crew", "Half as much ammunition again."),
+    }
+}
+
+/// The name of an upgrade and what one rank of it does, for whoever leads this hero.
+pub fn Upgrade.words(u: Upgrade, hero: Hero) -> (str, str) {
+    match u {
+        .Firepower => ("Firepower", "Every gun does 12% more damage."),
+        .Overclock => ("Overclocked", "Everyone and every gun fires 10% faster."),
+        .LongSight => ("Better sights", "Every gun reaches 6% farther."),
+        .Payroll => ("Pay rise", "12% more income."),
+        .ThickSteel => ("Thicker steel", "Every building takes 15% more."),
+        .Munitions => ("Munitions", "25% more ammunition."),
+        .BigBangs => ("Bigger bangs", "Mortars and strikes hit a 10% wider area."),
+        .LooseChange => ("Loose change", "Every zombie that drops pays 20 cents."),
+        .LiveWire => ("Live wire", "Walls and gates shock whatever bites them."),
+        .ExplosiveRounds => ("Explosive rounds", "4% more of all bullets blow up where they hit."),
+        .FastHands => ("Fast hands", "Buildings mend 40% faster, and start sooner."),
+        .SpareParts => ("Spare parts", "15% more of the price back for whatever falls."),
+        .Weapon => (hero.weapon_words().0, "Hurts 35% more. At the fifth rank: ${hero.weapon_words().2}"),
+        .Ability => (hero.bio().ability, hero.better()),
+        .Tough => ("Tough", "25% more health."),
+        .Boots => ("Good boots", "Walks 12% faster."),
+        .Focus => ("Focus", "${hero.bio().ability} is ready 10% sooner."),
+        .SecondWind => ("Second wind", "Gets up by themselves, 15 seconds sooner with every rank."),
+        .Leader => ("Leader", "Guards and backup within 10 cells hit 20% harder."),
+        .Collector => ("Keen eye", "15% more experience and 10 cents from every zombie that drops within 10 cells."),
+        .CrewChief => ("Crew chief", "Their contractors hit 20% harder, and their skills are ready sooner."),
+    }
+}
+
+/// A hero's weapon: its name, what it does, and what comes with the last rank.
+pub fn Hero.weapon_words(h: Hero) -> (str, str, str) {
+    match h {
+        .Jake => ("Hand cannon", "Slow and heavy. Goes through two, later through more.", "it goes through everything in a line."),
+        .Sadie => ("Twin machine pistols", "Very fast, but short. Later they go through several.", "they shoot in two directions at once."),
+        .Dana => ("Arc rifle", "Lightning that jumps to two more, and one more with each rank.", "it jumps to eight more and stuns them all."),
+        .Jenny => ("Grenade launcher", "Small blasts, from far off, wider with every rank.", "each grenade leaves three small ones."),
+        .Cortney => ("Flare gun", "Sets on fire whatever it hits, later those beside it too.", "the fire jumps to the neighbours."),
+        .Megan => ("Nail gun", "Quick, goes through one, and mends the buildings beside them.", "it mends people too, and pins zombies down."),
+        .Ben => ("Heavy machine gun", "Shoots faster the longer it fires. Later it goes through several.", "it never slows down again."),
+        .Hannah => ("Long rifle", "Very far, goes through one, and takes the strongest first.", "every zombie it drops pays $$5."),
+        .Jesuscita => ("Shotgun", "Wide and close. Hits several at once.", "it throws back whatever it hits."),
+        .Lauren => ("Searchlight beam", "Burns and slows whatever stands in a line.", "there are two beams."),
+        .Ali => ("Flamethrower", "Short and wide. Sets everything on fire.", "it leaves the ground burning."),
+        .JackFrost => ("Ice shards", "Go through several and slow them down.", "it's already there."),
+        .Nutcracker => ("Cannon", "One heavy blast from far off.", "it's already there."),
+        .SaintNick => ("Minigun", "Never stops, and goes through several.", "it's already there."),
+        .Krampus => ("Chains", "Hit everything around him at once.", "it's already there."),
+    }
+}
+
+/// What an upgrade does for a hero's ability.
+pub fn Hero.better(h: Hero) -> str {
+    match h {
+        .Jake => "The rush lasts 4 seconds longer.",
+        .Sadie => "Two more colleagues come.",
+        .Dana => "Reaches farther and hurts 30% more.",
+        .Jenny => "Four more shells.",
+        .Cortney => "The flare burns 3 seconds longer.",
+        .Megan => "Reaches 4 cells farther.",
+        .Ben => "One more sentry gun.",
+        .Hannah => "Every zombie pays $$1 more.",
+        .Jesuscita => "$$40 more with every payday.",
+        .Lauren => "It lasts 2 seconds longer.",
+        .Ali => "It lasts 2 seconds longer.",
+        .JackFrost => "They stand frozen for a second longer.",
+        .Nutcracker => "Two more soldiers.",
+        .SaintNick => "Four more bombs.",
+        .Krampus => "Reaches 2 cells farther and hurts 30% more.",
+    }
+}
+
+pub struct Bio {
+    pub name: str
+    pub role: str
+    /// One sentence that says no more than their title does.
+    pub about: str
+    pub ability: str
+    pub does: str
+    pub always: str
+}
+
+pub fn Hero.bio(h: Hero) -> Bio {
+    match h {
+        .Jake => Bio {
+            name: "Jake Litke",
+            role: "Chief Executive Officer",
+            about: "Leads MediaJel.",
+            ability: "All Hands",
+            does: "For 10 seconds, everyone and every gun fires 60% faster.",
+            always: "Starts with $$400 more.",
+        },
+        .Sadie => Bio {
+            name: "Sadie Reyes",
+            role: "Chief of Staff",
+            about: "Keeps the whole company running.",
+            ability: "Backup",
+            does: "Calls in six armed colleagues for 35 seconds.",
+            always: "Finds beds for 12 more people.",
+        },
+        .Dana => Bio {
+            name: "Dana Szova",
+            role: "Chief Technology Officer",
+            about: "Leads technology.",
+            ability: "Hotfix",
+            does: "An electric burst that hurts and stuns everything close by.",
+            always: "50% more power from every generator.",
+        },
+        .Jenny => Bio {
+            name: "Jenny Shi",
+            role: "VP, Media Strategy & Operations",
+            about: "Leads media strategy and operations.",
+            ability: "Media Blitz",
+            does: "Nine shells on one spot in three seconds.",
+            always: "Mortars and strikes are ready 25% sooner.",
+        },
+        .Cortney => Bio {
+            name: "Cortney Brown",
+            role: "Chief Marketing Officer",
+            about: "Leads marketing.",
+            ability: "Go Viral",
+            does: "Throws a flare the whole swarm runs after for 8 seconds.",
+            always: "20% more income.",
+        },
+        .Megan => Bio {
+            name: "Megan Oliver",
+            role: "SVP, Customer Success",
+            about: "Leads customer success.",
+            ability: "Retention",
+            does: "Patches up people and buildings around them, and gets the knocked out back on their feet.",
+            always: "Buildings mend at night too.",
+        },
+        .Ben => Bio {
+            name: "Ben Malone",
+            role: "VP, Product",
+            about: "Leads the product.",
+            ability: "Ship It",
+            does: "Drops three sentry guns for 40 seconds.",
+            always: "Defences cost 15% less.",
+        },
+        .Hannah => Bio {
+            name: "Hannah Pruett",
+            role: "VP, Enterprise Accounts",
+            about: "Leads the enterprise accounts.",
+            ability: "Close the Deal",
+            does: "For 15 seconds, every zombie that drops pays $$3.",
+            always: "Accounts offices bring in 40% more.",
+        },
+        .Jesuscita => Bio {
+            name: "Jesuscita Fishel",
+            role: "Human Resources and Payroll Manager, US",
+            about: "Looks after people and payroll.",
+            ability: "Payday",
+            does: "$$60 right away, and $$15 more for every guard.",
+            always: "Guards cost 25% less.",
+        },
+        .Lauren => Bio {
+            name: "Lauren Wilson",
+            role: "Director of SEO",
+            about: "Leads search.",
+            ability: "Site Audit",
+            does: "Lights up and slows everything within 20 cells for 6 seconds.",
+            always: "Floodlights reach 30% farther.",
+        },
+        .Ali => Bio {
+            name: "Ali Sisbarro",
+            role: "Director of Media Operations",
+            about: "Leads media operations.",
+            ability: "Takeover",
+            does: "For 5 seconds, nothing can hurt a building.",
+            always: "Headquarters takes 30% more.",
+        },
+        .JackFrost => Bio {
+            name: "Jack Frost",
+            role: "Legend",
+            about: "Brings the cold along.",
+            ability: "White Out",
+            does: "Everything within 14 cells stands frozen for 3 seconds.",
+            always: "Frost lasts 50% longer.",
+        },
+        .Nutcracker => Bio {
+            name: "The Nutcracker",
+            role: "Legend",
+            about: "Has guarded Christmas before.",
+            ability: "Toy Soldiers",
+            does: "Eight wooden soldiers fight for 40 seconds.",
+            always: "Walls and gates take 25% more.",
+        },
+        .SaintNick => Bio {
+            name: "Saint Nick",
+            role: "Legend",
+            about: "Knows who has been good.",
+            ability: "Sleigh Ride",
+            does: "A sleigh run of his own, whether the strike is ready or not.",
+            always: "Strikes are ready 25% sooner.",
+        },
+        .Krampus => Bio {
+            name: "Krampus",
+            role: "Legend",
+            about: "Has changed sides.",
+            ability: "Dragged Off",
+            does: "Pulls the crowd around him together, then strikes.",
+            always: "Has 60% more health.",
+        },
+    }
+}
+
+/// For the page: name, title, about, ability, what it does, what always helps, 1 for a legend, then the weapon, what it
+/// does, and what comes with its last rank.
+pub fn hero_line(h: Hero) -> str {
+    let b = h.bio()
+    let (weapon, hits, last) = h.weapon_words()
+    "${b.name}$TAB${b.role}$TAB${b.about}$TAB${b.ability}$TAB${b.does}$TAB${b.always}$TAB${if h.is_legend() { "1" } else { "0" }}$TAB$weapon$TAB$hits$TAB$last"
+}
+
+/// Strikes and the guard, one a line: name, what it does, and what it costs.
+pub fn order_lines(g: Game) -> str {
+    let strikes = "Gift bomb${TAB}One big blast. The ribbon is the fuse.\nSleigh run${TAB}Ten blasts in a line from west to east."
+    "$strikes\nGuard${TAB}Armed, and goes where you send them. Needs a bed.${TAB}${whole(g.guard_price())}"
+}
+
+/// The panel for one building: name, health now, health full, detail.
+pub fn building_line(g: Game, i: u64) -> str {
+    if i >= g.buildings.len() || !g.buildings[i].up { return "" }
+    let b = g.buildings[i]
+    let detail = if b.left >= 0.0 { "${whole(b.left)} seconds left." } else { b.kind.blurb() }
+    "${b.kind.label()}$TAB${whole(b.hp)}$TAB${whole(g.full_health(b.kind))}$TAB$detail"
+}
+
+pub fn Side.label(s: Side) -> str {
+    match s {
+        .North => "north",
+        .East => "east",
+        .South => "south",
+        .West => "west",
+    }
+}
+
+/// How the night stands. Once its planned time is up, what still keeps the day from breaking.
+pub fn Game.night_line(g: Game) -> str {
+    if g.foes.dawn != .Away { return "Day is breaking." }
+    if g.foes.late <= 0.0 { return "${g.left_tonight()} zombies left." }
+    let more = g.until_day()
+    if more > 0 { return "Dawn when $more more are down." }
+    let .Some(boss) = g.boss_here() else { return "Day is breaking." }
+    let (name, _, _) = boss.words()
+    "Dawn when $name is down."
+}
+
+/// What a screen reader should know, in a sentence or two.
+pub fn Game.status(g: Game) -> str {
+    let date = "Day ${g.day + 1}, ${date_of(g.day + 1)} December"
+    match g.screen {
+        .Title => "MediaJel: Christmas or Die. Choose somebody to start.",
+        .Leveling => "$date, dawn. Pick one card for the town and one for your hero.",
+        .Lost => "HQ fell on $date. ${g.killed} zombies stopped.",
+        .Playing => {
+            if g.is_night() { return "$date, night. ${g.night_line()}" }
+            let from = g.night(g.day + 1).from_words()
+            "$date, day. Tonight ${g.tonight} come from $from. ${whole(DUSK - g.time)} seconds of light left."
+        }
+    }
+}

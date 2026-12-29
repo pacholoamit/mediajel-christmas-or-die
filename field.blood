@@ -1,0 +1,335 @@
+/// Ways through the valley: into town for the swarm, to a spot for people.
+///
+/// The cost spreads outward from the goals like a wave, so distances come out nearly round and a crowd can walk
+/// straight at a goal from any angle, not only along the eight directions of the grid.
+namespace mediajel_christmas
+
+/// The cost of a cell from where there's no way.
+pub const NO_WAY: f32 = 1000000000.0
+/// What biting through a wall or gate is worth, in cells of walking.
+priv const WALL_TOLL: f32 = 28.0
+/// Seconds between two makings of the swarm's field.
+priv const HUNT_REST: f32 = 0.5
+
+/// The price of a cell nobody gets through. A price of 0 marks a goal.
+priv const FIELD_BLOCKED: f32 = -1.0
+/// The map with a blocked border around it, so neighbours need no edge checks.
+priv const FIELD_WIDE: u64 = 130
+priv const FIELD_CELLS: u64 = 16900
+/// Cells wait in a ring of buckets, each a quarter of a cell of cost wide. The highest price fits in half the ring.
+priv const FIELD_BUCKETS: u64 = 256
+/// The eight neighbours, clockwise from east, counted from the north-west one.
+priv const FIELD_AROUND: [u64; 8] = [132, 262, 261, 260, 130, 0, 1, 2]
+
+priv struct Flood {
+    price: Vec<f32>
+    cost: Vec<f32>
+    /// Per bucket, its newest entry plus one, or 0.
+    heads: Vec<u32>
+    /// Per entry, its cell and the next entry of its bucket.
+    cells: Vec<u32>
+    links: Vec<u32>
+}
+
+priv fn field_wide(c: u64) -> u64 { (c / MAP + 1) * FIELD_WIDE + c % MAP + 1 }
+
+priv fn field_bucket(cost: f32) -> u64 { (cost * 4.0).to_u64() % FIELD_BUCKETS }
+
+/// The same direction with length 1, or (0, 0) if it has no length.
+priv fn field_unit(x: f32, y: f32) -> (f32, f32) {
+    let length = (x * x + y * y).sqrt()
+    if length < 0.0001 { return (0.0, 0.0) }
+    (x / length, y / length)
+}
+
+priv fn Flood.new(price_at: u64 -> f32) -> Flood {
+    let price = Vec.filled(FIELD_CELLS, FIELD_BLOCKED)
+    for c in 0..CELLS { price[field_wide(c)] = price_at(c) }
+    Flood {
+        price: move price,
+        cost: Vec.filled(FIELD_CELLS, NO_WAY),
+        heads: Vec.filled(FIELD_BUCKETS, 0),
+        cells: Vec.with_capacity(FIELD_CELLS * 2),
+        links: Vec.with_capacity(FIELD_CELLS * 2),
+    }
+}
+
+priv fn Flood.reach(mut f: Flood, w: u64, cost: f32) {
+    let b = field_bucket(cost)
+    f.cost[w] = cost
+    f.cells.push(w.to_u32())
+    f.links.push(f.heads[b])
+    f.heads[b] = f.cells.len().to_u32()
+}
+
+/// The cost of a cell, given its cheaper neighbour in x and its cheaper neighbour in y: a slanting wavefront when both
+/// help, otherwise a straight step from the cheaper one.
+priv fn field_wave(a: f32, b: f32, price: f32) -> f32 {
+    let gap = (a - b).abs()
+    if gap >= price { return std.f32.min(a, b) + price }
+    (a + b + (2.0 * price * price - gap * gap).sqrt()) * 0.5
+}
+
+priv fn Flood.relax(mut f: Flood, w: u64, from: f32) {
+    let price = f.price[w]
+    let now = f.cost[w]
+    if price <= 0.0 || now <= from { return }
+    let across = std.f32.min(f.cost[w - 1], f.cost[w + 1])
+    let along = std.f32.min(f.cost[w - FIELD_WIDE], f.cost[w + FIELD_WIDE])
+    let cost = field_wave(across, along, price)
+    if cost < now - 0.001 { f.reach(w, cost) }
+}
+
+priv fn Flood.spread(mut f: Flood) {
+    for w in 0..FIELD_CELLS {
+        if f.price[w] == 0.0 { f.reach(w, 0.0) }
+    }
+    let bucket: u64 = 0
+    let empty: u64 = 0
+    while empty < FIELD_BUCKETS {
+        let entry = f.heads[bucket].to_u64()
+        if entry == 0 {
+            bucket = (bucket + 1) % FIELD_BUCKETS
+            empty += 1
+            continue
+        }
+        empty = 0
+        f.heads[bucket] = f.links[entry - 1]
+        let w = f.cells[entry - 1].to_u64()
+        let cost = f.cost[w]
+        // A cheaper way was found after this entry was made, and that one has been dealt with.
+        if field_bucket(cost) != bucket { continue }
+        f.relax(w - 1, cost)
+        f.relax(w + 1, cost)
+        f.relax(w - FIELD_WIDE, cost)
+        f.relax(w + FIELD_WIDE, cost)
+    }
+}
+
+/// Open to walk on: not blocked, not a goal, and not a wall to bite through.
+priv fn Flood.open(f: Flood, w: u64) -> bool { f.price[w] > 0.0 && f.price[w] < WALL_TOLL }
+
+/// The neighbour with the steepest way down. Corners can't be cut.
+priv fn Flood.turn(f: Flood, w: u64) -> u8 {
+    let cost = f.cost[w]
+    if cost >= NO_WAY { return 255 }
+    if cost == 0.0 { return 8 }
+    let corner = w - FIELD_WIDE - 1
+    let best: u64 = 255
+    let drop: f32 = 0.0
+    for i in 0..8 {
+        let slant = i % 2 == 1
+        let fall = (cost - f.cost[corner + FIELD_AROUND[i]]) * (if slant { 0.7071 } else { 1.0 })
+        if fall <= drop { continue }
+        if slant && !(f.open(corner + FIELD_AROUND[i - 1]) && f.open(corner + FIELD_AROUND[(i + 1) % 8])) { continue }
+        best = i
+        drop = fall
+    }
+    best.to_u8()
+}
+
+priv fn Flood.write(f: Flood, mut field: Field) {
+    field.cost.clear()
+    field.turn.clear()
+    for c in 0..CELLS {
+        let w = field_wide(c)
+        field.cost.push(f.cost[w])
+        field.turn.push(f.turn(w))
+    }
+}
+
+/// What a cell of open ground costs to cross. Everyone is a little quicker on the road.
+priv fn Ground.price(g: Ground) -> f32 {
+    match g {
+        .Road => 1.0,
+        .Snow => 1.12,
+        .Ice => 1.3,
+        .Rock | .Pine | .Wreck => FIELD_BLOCKED,
+    }
+}
+
+priv fn Game.price_for_swarm(g: Game, c: u64) -> f32 {
+    let site = g.sites[c].to_u64()
+    if site == 0 { return g.ground[c].price() }
+    let kind = g.buildings[site - 1].kind
+    if kind == .Wall || kind == .Gate { WALL_TOLL + 1.0 } else { 0.0 }
+}
+
+priv fn Game.price_for_people(g: Game, c: u64) -> f32 {
+    let site = g.sites[c].to_u64()
+    if site == 0 { return g.ground[c].price() }
+    if g.buildings[site - 1].kind == .Gate { 1.0 } else { FIELD_BLOCKED }
+}
+
+/// Keeps the swarm's field up to date. `stale_for` counts the seconds since it was last made.
+pub fn Game.refresh_hunt(mut g: Game) {
+    g.stale_for += STEP
+    let first = g.hunt.cost.is_empty()
+    if !first && (!g.stale || g.stale_for < HUNT_REST) { return }
+    let flood = Flood.new { c => g.price_for_swarm(c) }
+    flood.spread()
+    flood.write(mut g.hunt)
+    g.stale = false
+    g.stale_for = 0.0
+}
+
+/// The ways to the edge of town, walls being part of the town.
+pub fn Game.ways_to_edge(g: Game) -> Field {
+    let flood = Flood.new { c => if g.sites[c] == 0 { g.ground[c].price() } else { 0.0 } }
+    flood.spread()
+    let field = Field {}
+    flood.write(mut field)
+    field
+}
+
+/// Cells of walking from this cell to the goal. Measured over eight steps at a time, because nobody walks in the zigzag that
+/// the eight directions make.
+pub fn Field.walk_from(f: Field, start: u64) -> f32 {
+    let c = start
+    let mark = start
+    let far: f32 = 0.0
+    for n in 1..600u64 {
+        let turn = f.turn[c]
+        if turn < 8 { c = f.next(c, turn) }
+        if turn < 8 && n % 8 != 0 { continue }
+        let dx = (c % MAP).to_f32() - (mark % MAP).to_f32()
+        let dy = (c / MAP).to_f32() - (mark / MAP).to_f32()
+        far += (dx * dx + dy * dy).sqrt()
+        mark = c
+        if turn >= 8 { break }
+    }
+    far
+}
+
+/// The cell that a turn leads to.
+priv fn Field.next(f: Field, c: u64, turn: u8) -> u64 {
+    match turn {
+        0 => c + 1,
+        1 => c + 1 + MAP,
+        2 => c + MAP,
+        3 => c + MAP - 1,
+        4 => c - 1,
+        5 => c - 1 - MAP,
+        6 => c - MAP,
+        _ => c - MAP + 1,
+    }
+}
+
+/// The way to a spot for people. If nobody can stand there, it leads to the nearest place where somebody can.
+pub fn Game.route_to(g: Game, x: f32, y: f32) -> Field {
+    let flood = Flood.new { c => g.price_for_people(c) }
+    let goal = flood.nearest_open(x, y)
+    flood.price[goal] = 0.0
+    flood.spread()
+    let field = Field {}
+    flood.write(mut field)
+    field
+}
+
+priv fn Flood.nearest_open(f: Flood, x: f32, y: f32) -> u64 {
+    let best = field_wide(cell_at(x, y))
+    if f.price[best] > 0.0 { return best }
+    let nearest = NO_WAY
+    for c in 0..CELLS {
+        let dx = (c % MAP).to_f32() + 0.5 - x
+        let dy = (c / MAP).to_f32() + 0.5 - y
+        let far = dx * dx + dy * dy
+        if far < nearest && f.price[field_wide(c)] > 0.0 {
+            nearest = far
+            best = field_wide(c)
+        }
+    }
+    best
+}
+
+/// How far it goes down along one axis, towards the lower of the two neighbours.
+priv fn field_fall(cost: f32, before: f32, after: f32) -> f32 {
+    if after < before { std.f32.max(0.0, cost - after) } else { -std.f32.max(0.0, cost - before) }
+}
+
+/// Straight downhill from one cell. (0, 0) at a goal or without a way.
+pub fn Field.slope(f: Field, cx: u64, cy: u64) -> (f32, f32) {
+    let c = cell(cx, cy)
+    let cost = f.cost[c]
+    if cost <= 0.0 || cost >= NO_WAY { return (0.0, 0.0) }
+    let west = if cx > 0 { f.cost[c - 1] } else { NO_WAY }
+    let east = if cx + 1 < MAP { f.cost[c + 1] } else { NO_WAY }
+    let north = if cy > 0 { f.cost[c - MAP] } else { NO_WAY }
+    let south = if cy + 1 < MAP { f.cost[c + MAP] } else { NO_WAY }
+    field_unit(field_fall(cost, west, east), field_fall(cost, north, south))
+}
+
+/// Which way to walk from a point: a unit vector, or (0, 0) at the goal or without a way. Blends the four nearest
+/// cells so that nobody turns on the spot at the edge of a cell.
+pub fn Field.way(f: Field, x: f32, y: f32) -> (f32, f32) {
+    if f.cost.is_empty() { return (0.0, 0.0) }
+    let home = cell_at(x, y)
+    let here = f.cost[home]
+    if here <= 0.0 || here >= NO_WAY { return (0.0, 0.0) }
+    let left = std.f32.clamp(x - 0.5, 0.0, MAP_F - 1.0)
+    let top = std.f32.clamp(y - 0.5, 0.0, MAP_F - 1.0)
+    let cx = std.num.min(left.to_u64(), MAP - 2)
+    let cy = std.num.min(top.to_u64(), MAP - 2)
+    let u = left - cx.to_f32()
+    let v = top - cy.to_f32()
+    let sum_x: f32 = 0.0
+    let sum_y: f32 = 0.0
+    for i in 0..4 {
+        let nx = cx + i % 2
+        let ny = cy + i / 2
+        // Much dearer than here means a wall that the way doesn't go through: it has no say.
+        if f.cost[cell(nx, ny)] > here + 3.0 { continue }
+        let share = (if i % 2 == 1 { u } else { 1.0 - u }) * (if i / 2 == 1 { v } else { 1.0 - v })
+        let (dx, dy) = f.slope(nx, ny)
+        sum_x += dx * share
+        sum_y += dy * share
+    }
+    if sum_x * sum_x + sum_y * sum_y < 0.01 { return f.slope(home % MAP, home / MAP) }
+    field_unit(sum_x, sum_y)
+}
+
+/// The cell a `turn` leads to: 0 is east, then clockwise.
+priv fn field_next(c: u64, turn: u8) -> u64 {
+    match turn {
+        0 => c + 1,
+        1 => c + MAP + 1,
+        2 => c + MAP,
+        3 => c + MAP - 1,
+        4 => c - 1,
+        5 => c - MAP - 1,
+        6 => c - MAP,
+        _ => c - MAP + 1,
+    }
+}
+
+/// Whether somebody can stand in a cell: nothing blocks it and nothing is built on it.
+pub fn Game.stands_on(g: Game, c: u64) -> bool { g.sites[c] == 0 && !g.ground[c].blocks() }
+
+/// The point itself if somebody can stand there, else the middle of a cell close by where they can.
+pub fn Game.open_spot(g: Game, x: f32, y: f32) -> (f32, f32) {
+    let px = std.f32.clamp(x, 0.05, MAP_F - 0.05)
+    let py = std.f32.clamp(y, 0.05, MAP_F - 0.05)
+    if g.ground.len() < CELLS || g.sites.len() < CELLS || g.stands_on(cell_at(px, py)) { return (px, py) }
+    for ring in 1..MAP {
+        let r = ring.to_f32()
+        let best = NO_WAY
+        let spot = (px, py)
+        for i in 0..ring * 8 {
+            let along = (i % (ring * 2)).to_f32() - r
+            let (dx, dy) = match i / (ring * 2) {
+                0 => (along, -r),
+                1 => (r, along),
+                2 => (-along, r),
+                _ => (-r, -along),
+            }
+            let cx = px.floor() + 0.5 + dx
+            let cy = py.floor() + 0.5 + dy
+            if dx * dx + dy * dy < best && on_map(cx, cy) && g.stands_on(cell_at(cx, cy)) {
+                best = dx * dx + dy * dy
+                spot = (cx, cy)
+            }
+        }
+        if best < NO_WAY { return spot }
+    }
+    (px, py)
+}

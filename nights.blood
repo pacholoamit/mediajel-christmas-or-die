@@ -1,0 +1,188 @@
+/// Every night there will ever be: how many come, who, how strong, from where, and under which boss.
+/// It all follows from the number of the night, so the page can show the nights ahead. Numbers to tune are at the top.
+namespace mediajel_christmas
+
+/// Never more than this many in one swarm. Whatever a night has beyond that goes into their health.
+const SWARM_MOST: f32 = 5500.0
+/// The first nights by hand. After them each night is this much stronger than the last.
+const FIRST_NIGHTS: [f32; 6] = [45.0, 120.0, 280.0, 600.0, 1100.0, 1900.0]
+const GROWTH: f32 = 1.5
+/// What each player besides the first adds to the swarm.
+const PER_PLAYER: f32 = 0.6
+/// From this night on they walk faster, by so much each night, up to a limit.
+const FASTER_AFTER: u64 = 10
+const FASTER: f32 = 0.02
+const PACE_MOST: f32 = 1.5
+/// Bosses that have been here before are this much stronger each time round.
+const BOSS_AGAIN: f32 = 0.5
+
+/// What a difficulty changes. All of them next to medium.
+@derive(Copy)
+pub struct Terms {
+    pub swarm: f32
+    pub health: f32
+    pub money: f32
+    pub score: f32
+    /// A boss comes every so many nights.
+    pub boss_every: u64 = 5
+    /// The first night with two sides.
+    pub two_sides: u64 = 6
+    /// Every night comes from all four sides.
+    pub everywhere: bool = false
+    /// Special zombies come in a third of the time.
+    pub early: bool = false
+    /// HQ is whole again every morning.
+    pub mends: bool = false
+}
+
+/// 0 is easy, 1 medium, 2 hard, 3 nightmare, 4 all hands.
+pub fn terms_of(difficulty: u64) -> Terms {
+    match difficulty {
+        0 => Terms { swarm: 0.6, health: 0.8, money: 1.3, score: 0.5, mends: true },
+        1 => Terms { swarm: 1.0, health: 1.0, money: 1.0, score: 1.0 },
+        2 => Terms { swarm: 1.35, health: 1.15, money: 0.9, score: 1.5, two_sides: 3 },
+        3 => Terms { swarm: 1.7, health: 1.35, money: 0.8, score: 2.5, two_sides: 3, boss_every: 4, early: true },
+        _ => Terms { swarm: 2.2, health: 1.5, money: 0.75, score: 4.0, boss_every: 3, early: true, everywhere: true },
+    }
+}
+
+pub fn Game.terms(g: Game) -> Terms { terms_of(g.difficulty) }
+
+/// When a kind joins, its share of the swarm that night, what each night adds to that, and the most it gets to.
+@derive(Copy)
+priv struct Joins {
+    breed: Breed
+    from: u64
+    share: f32
+    more: f32
+    most: f32
+    special: bool = true
+}
+
+const JOINS: [Joins; 9] = [
+    Joins { breed: .Runner, from: 2, share: 0.125, more: 0.02, most: 0.24, special: false },
+    Joins { breed: .Brute, from: 3, share: 0.011, more: 0.004, most: 0.06, special: false },
+    Joins { breed: .Bloater, from: 3, share: 0.012, more: 0.002, most: 0.05 },
+    Joins { breed: .Spitter, from: 4, share: 0.01, more: 0.0015, most: 0.04 },
+    Joins { breed: .Caroler, from: 5, share: 0.004, more: 0.0007, most: 0.015 },
+    Joins { breed: .RiotSanta, from: 7, share: 0.015, more: 0.003, most: 0.08 },
+    Joins { breed: .Ram, from: 8, share: 0.006, more: 0.001, most: 0.03 },
+    Joins { breed: .Tunneler, from: 10, share: 0.008, more: 0.002, most: 0.05 },
+    Joins { breed: .GraveElf, from: 12, share: 0.003, more: 0.0005, most: 0.01 },
+]
+
+const BOSSES: [Breed; 5] = [.Butcher, .Krampus, .Reindeer, .Colossus, .ChoirQueen]
+
+pub struct Night {
+    /// 1 is the first night.
+    pub number: u64
+    /// How many come, bosses not counted.
+    pub total: u64
+    /// Their health and speed next to their usual ones, and the health of a boss next to that.
+    pub health: f32
+    pub pace: f32
+    pub rank: f32
+    /// Where most trouble starts, and every side they come from, one bit each.
+    pub side: Side
+    pub from: u64
+    /// One after half the swarm, later two.
+    pub bosses: Vec<Breed>
+    /// How many of each kind, by number.
+    pub crowd: [u64; 16]
+    /// Kinds that come for the first time, one bit for each.
+    pub news: u64
+}
+
+pub fn Night.count(n: Night, breed: Breed) -> u64 { n.crowd[breed.index()] }
+pub fn Night.is_new(n: Night, breed: Breed) -> bool { n.news >> breed.index() & 1 == 1 }
+pub fn Night.comes_from(n: Night, side: Side) -> bool { n.from >> side.index() & 1 == 1 }
+pub fn Night.sides(n: Night) -> u64 { (n.from & 1) + (n.from >> 1 & 1) + (n.from >> 2 & 1) + (n.from >> 3 & 1) }
+
+pub fn Side.index(s: Side) -> u64 {
+    match s {
+        .North => 0,
+        .East => 1,
+        .South => 2,
+        .West => 3,
+    }
+}
+
+/// Day 7 is the 24th, and so is every day after it.
+pub fn date_of(day: u64) -> u64 { FIRST_DATE + std.num.min(day, 7) - 1 }
+
+/// Everything about one night of this game, the first being 1.
+pub fn Game.night(g: Game, number: u64) -> Night {
+    let terms = g.terms()
+    let players = 1.0 + PER_PLAYER * g.others().to_f32()
+    let force = night_force(number) * terms.swarm * players
+    let total = std.f32.min(force, SWARM_MOST).round().to_u64()
+    let (crowd, news) = night_crowd(number, total, terms.early)
+    let side = night_side(g.foes.fate, number)
+    let bosses = night_bosses(number, terms.boss_every)
+    let again = if number < terms.boss_every { 0 } else { (number / terms.boss_every - 1) / BOSSES.len() }
+    Night {
+        number, total, side, bosses, crowd, news,
+        health: terms.health * std.f32.max(1.0, force / SWARM_MOST),
+        pace: std.f32.min(1.0 + FASTER * (std.num.max(number, FASTER_AFTER) - FASTER_AFTER).to_f32(), PACE_MOST),
+        rank: players * (1.0 + BOSS_AGAIN * again.to_f32()),
+        from: night_from(g.foes.fate, number, side, terms),
+    }
+}
+
+/// How strong a night is on medium: so many shamblers of the first night.
+priv fn night_force(number: u64) -> f32 {
+    let by_hand = FIRST_NIGHTS.len()
+    if number <= by_hand { return FIRST_NIGHTS[number - 1] }
+    FIRST_NIGHTS[by_hand - 1] * std.f32.pow(GROWTH, (number - by_hand).to_f32())
+}
+
+/// Who comes, by number, and which of them for the first time. Whoever isn't named is a shambler.
+priv fn night_crowd(number: u64, total: u64, early: bool) -> ([u64; 16], u64) {
+    let crowd: [u64; 16] = [0; 16]
+    let news: u64 = 0
+    let left = total
+    for j in JOINS {
+        let from = if early && j.special { (j.from + 2) / 3 } else { j.from }
+        if number < from { continue }
+        if number == from { news |= 1u64 << j.breed.index() }
+        let share = std.f32.min(j.share + j.more * (number - from).to_f32(), j.most)
+        let n = std.num.max((total.to_f32() * share).round().to_u64(), 1)
+        crowd[j.breed.index()] = n
+        left -= n
+    }
+    crowd[Breed.index(.Shambler)] = left
+    if number == 1 { news |= 1 }
+    (crowd, news)
+}
+
+/// The boss of the night, if there is one. Once all have been here twice, they bring the next one along.
+priv fn night_bosses(number: u64, every: u64) -> Vec<Breed> {
+    if number == 0 || number % every != 0 { return [] }
+    let k = number / every - 1
+    if k < BOSSES.len() * 2 { return [BOSSES[k % BOSSES.len()]] }
+    [BOSSES[k % BOSSES.len()], BOSSES[(k + 1) % BOSSES.len()]]
+}
+
+/// The main side: any but last night's.
+priv fn night_side(fate: u64, number: u64) -> Side {
+    let side = night_dice(fate, 1) % 4
+    for n in 2..number + 1 { side += 1 + night_dice(fate, n) % 3 }
+    side_at(side)
+}
+
+priv fn night_from(fate: u64, number: u64, side: Side, terms: Terms) -> u64 {
+    let main = 1u64 << side.index()
+    // Some other side: the second one to come from, or the only one that stays quiet.
+    let other = 1u64 << (side.index() + 1 + night_dice(fate, number + 1000) % 3) % 4
+    if terms.everywhere || number >= 10 && number % terms.boss_every == 0 { return 15 }
+    if number >= 12 { return 15 - other }
+    if number >= terms.two_sides { return main | other }
+    main
+}
+
+/// A number that depends on the game and the night, and on nothing else.
+priv fn night_dice(fate: u64, n: u64) -> u64 {
+    let a = (fate ^ n.wrapping_mul(0x9E3779B97F4A7C15)).wrapping_mul(0xBF58476D1CE4E5B9)
+    let b = (a ^ (a >> 31)).wrapping_mul(0x94D049BB133111EB)
+    b >> 33
+}

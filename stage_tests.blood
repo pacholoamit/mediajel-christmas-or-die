@@ -1,0 +1,213 @@
+namespace mediajel_christmas
+
+test "the stats have all their places" {
+    let s = Stage.new(3)
+    assert s.stats().len() == 53
+}
+
+test "a cue sounds once, not once for every bullet" {
+    let s = Stage.new(3)
+    for _ in 0..20u64 { s.game.cues.push(.Shoot) }
+    s.frame(0.0)
+    assert s.cues.len() == 1
+    assert s.game.cues.is_empty()
+}
+
+test "cues the page plays by itself make no tones, but are still reported" {
+    let s = Stage.new(3)
+    s.own = 1 << Cue.Shoot.index()
+    s.game.cues.push(.Shoot)
+    s.frame(0.0)
+    assert s.tones.is_empty()
+    assert s.cues.len() == 1
+}
+
+test "news is read oldest first and only once" {
+    let s = Stage.new(3)
+    s.game.news.push("one")
+    s.game.news.push("two")
+    assert s.text(4, 0) == "one"
+    assert s.text(4, 0) == "two"
+    assert s.text(4, 0) == ""
+}
+
+test "stains wait until the page fetches them" {
+    let s = Stage.new(3)
+    s.game.stains.push(Stain { x: 1.0, y: 2.0, size: 1.0, kind: 0.0 })
+    s.frame(0.0)
+    s.frame(0.0)
+    assert s.stains.len() == 1
+}
+
+test "it's light by day, dark by night, and the dawn comes slowly" {
+    assert Game { screen: .Playing, seed: 1, day: 3, time: 40.0 }.darkness() == 0.0
+    assert Game { screen: .Playing, seed: 1, day: 3, time: 95.0 }.darkness() == 1.0
+    let dawn = Game { screen: .Playing, seed: 1, day: 6, time: DAY_LEN - 0.1 }.darkness()
+    assert dawn > 0.2 && dawn < 0.5
+}
+
+test "the income shown is what a minute really brings in" {
+    let s = Stage.new(3)
+    s.start(3, crew_of([.Dana, .Ben, .Megan]), 0)
+    assert (s.stats()[7] - s.game.income() * 60.0).abs() < 0.01
+    s.game.buildings.push(Building { kind: .Accounts, x: 70, y: 70, hp: 100.0 })
+    s.game.buildings.push(Building { kind: .Accounts, x: 74, y: 70, hp: 100.0 })
+    s.game.buildings.push(Building { kind: .TeslaTree, x: 78, y: 70, hp: 100.0 })
+    s.game.buildings.push(Building { kind: .TeslaTree, x: 82, y: 70, hp: 100.0 })
+    s.game.buildings.push(Building { kind: .TeslaTree, x: 86, y: 70, hp: 100.0 })
+    assert s.game.output() < 1.0
+    assert (s.stats()[7] - s.game.income() * 60.0).abs() < 0.01
+}
+
+test "a page selects only its own player's people" {
+    let s = Stage.new(3)
+    s.start(3, crew_of([.Dana, .Ben]), 1)
+    assert s.select_box(0.0, 0.0, 128.0, 128.0, false) == 1
+    let ben = s.game.units[s.game.lead_of(1) ?? 9]
+    assert s.view.picked == [ben.id]
+    assert s.select_box(1.0, 1.0, 2.0, 2.0, true) == 1
+    assert s.select_box(1.0, 1.0, 2.0, 2.0, false) == 0
+    s.select_hero()
+    assert s.view.picked == [ben.id]
+    s.game.units[s.game.lead_of(1) ?? 9].out = true
+    assert s.stats()[25] == 0.0
+    assert s.select_box(0.0, 0.0, 128.0, 128.0, false) == 0
+}
+
+test "pictures never move a game on" {
+    let s = Stage.new(3)
+    s.start(3, crew_of([.Dana]), 0)
+    s.frame(5.0)
+    assert s.game.time == 0.0 && s.game.ticks == 0
+    s.tick()
+    assert s.game.time == STEP && s.game.ticks == 1
+}
+
+test "the lists for eyes and ears stay short where nobody fetches them" {
+    let s = Stage.new(3)
+    s.start(3, crew_of([.Dana]), 0)
+    for i in 0..9000u64 {
+        s.game.news.push("$i")
+        s.game.cues.push(.Shoot)
+        s.game.stains.push(Stain { x: 1.0, y: 2.0, size: 1.0, kind: 0.0 })
+        s.tick()
+    }
+    assert s.game.news.len() <= 30 && s.game.cues.is_empty() && s.game.stains.is_empty()
+    assert s.cues.len() <= 200 && s.stains.len() <= 4000 && s.tones.len() < 200
+}
+
+test "the page sees every player and what they chose" {
+    let s = Stage.new(3)
+    s.start(3, crew_of([.Dana, .Ben]), 0)
+    s.game.units[1].hp *= 0.5
+    s.game.screen = .Leveling
+    s.game.players[0].options = [.Gift(.HotLoads)]
+    let n = player_numbers(s.game)
+    assert n.len() == 24
+    assert n[0] == 2.0 && n[1] == 1.0 && n[5] == 1.0 && n[6] == 0.0 && n[7] == -1.0
+    assert n[10] == 0.0 && n[11] == 5.0
+    assert n[12] == 6.0 && n[13] == 0.5 && n[18] == 1.0 && n[19] == -1.0
+    assert n[20] == s.game.units[1].x && n[21] == s.game.units[1].y
+}
+
+test "every effect is heard once, where it happened" {
+    let s = Stage.new(3)
+    s.start(3, crew_of([.Dana]), 0)
+    s.game.zombies.clear()
+    s.game.effects.push(Effect { kind: .Boom, x: 40.0, y: 41.0, size: 3.0, life: 2.0 })
+    for _ in 0..20u64 { s.tick() }
+    assert s.take_heard() == [1.0, 40.0, 41.0, 3.0]
+    assert s.take_heard().is_empty()
+    for _ in 0..500u64 { s.game.effects.push(Effect { kind: .Muzzle, x: 40.0, y: 41.0 }) }
+    s.tick()
+    assert s.take_heard().len() == 64 * 4
+}
+
+test "heroes, bosses and skills are heard first, however much else there is" {
+    let s = Stage.new(3)
+    s.start(3, crew_of([.Dana]), 0)
+    s.game.zombies.clear()
+    // Two steps before the page asks, and the first alone fills the list.
+    for _ in 0..500u64 { s.game.effects.push(Effect { kind: .Muzzle, x: 40.0, y: 41.0 }) }
+    for _ in 0..500u64 { s.game.call(43, 40.0, 41.0) }
+    s.tick()
+    for _ in 0..500u64 { s.game.call(43, 40.0, 41.0) }
+    let first = [20u64, 34, 50, 54, 60]
+    for kind in first { s.game.call(kind, 50.0, 51.0, 2.0) }
+    s.tick()
+    let heard = s.take_heard()
+    assert heard.len() == 64 * 4
+    for i in 0..5u64 { assert [heard[i * 4 + k] for k in 0..4u64] == [first[i].to_f32(), 50.0, 51.0, 2.0] }
+    for i in 5..64u64 { assert heard[i * 4] < 20.0 || heard[i * 4] == 43.0 }
+    // Numbers beside theirs don't push in.
+    for kind in [19u64, 35, 46, 49, 55, 59, 61] { s.game.call(kind, 0.0, 0.0) }
+    s.game.call(20, 0.0, 0.0)
+    s.tick()
+    assert s.take_heard()[0] == 20.0
+    // Without anybody listening, nothing piles up.
+    for _ in 0..5000u64 { s.game.call(20, 0.0, 0.0) }
+    assert s.game.calls.len() <= 128
+    s.tick()
+    assert s.take_heard().len() == 64 * 4
+}
+
+/// Where bites were heard since the last time: x and y.
+priv fn bites_heard(mut s: Stage) -> Vec<(f32, f32)> {
+    let heard = s.take_heard()
+    [(heard[i * 4 + 1], heard[i * 4 + 2]) for i in 0..heard.len() / 4 if heard[i * 4] == 14.0]
+}
+
+test "a bite is heard once a second for each building, however many bite it" {
+    let s = Stage.new(3)
+    s.start(3, crew_of([.Dana]), 0)
+    s.game.zombies.clear()
+    s.game.units[0].x = 110.0
+    s.game.units[0].y = 110.0
+    s.game.buildings[0].hp = 100000.0
+    for k in 0..4u64 { s.game.add_zombie(.Shambler, 62.8 + k.to_f32() * 0.8, 61.4, .Walking) }
+    let bites: Vec<(f32, f32)> = []
+    for _ in 0..90u64 {
+        s.tick()
+        for b in bites_heard(mut s) { bites.push(b) }
+    }
+    assert s.game.buildings[0].hp < 100000.0
+    assert bites.len() == 3
+    for (x, y) in bites { assert x == s.game.buildings[0].mid_x() && y == s.game.buildings[0].mid_y() }
+}
+
+test "each person who's bitten is heard once a second, where they are" {
+    let s = Stage.new(3)
+    s.start(3, crew_of([.Dana, .Ben]), 0)
+    s.game.zombies.clear()
+    for step in 0..75u64 {
+        for p in 0..2u64 {
+            s.game.units[p].hp = s.game.units[p].full
+            s.game.bite_person(p, 0.01)
+            s.game.bite_person(p, 0.01)
+        }
+        s.tick()
+        let bites = bites_heard(mut s)
+        assert bites.len() == (if step % 30 == 0 { 2 } else { 0 })
+        for i in 0..bites.len() { assert std.f32.hypot(bites[i].0 - s.game.units[i].x, bites[i].1 - s.game.units[i].y) < 0.2 }
+    }
+}
+
+test "drones, marks and mines are drawn, and a skill has a circle under the pointer" {
+    let s = Stage.new(3)
+    s.start(3, [Player { hero: .Dana, mates: [.Pacholo, .Tim, .Kai] }], 0)
+    let hero = s.game.units[0]
+    s.view.eye_x = hero.x
+    s.view.eye_y = hero.y
+    s.view.draw(s.game)
+    let before = s.view.sprites.len()
+    for m in [Mate.Pacholo, .Tim, .Kai] { assert s.game.use_skill(0, m.index(), hero.x, hero.y - 3.0) is .None }
+    s.game.effects.clear()
+    s.view.draw(s.game)
+    let more = s.view.sprites.len()
+    assert more > before
+    s.view.aim = .Skill(.Kai)
+    s.view.at_x = hero.x
+    s.view.at_y = hero.y
+    s.view.draw(s.game)
+    assert s.view.sprites.len() > more
+}

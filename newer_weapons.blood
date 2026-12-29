@@ -1,0 +1,90 @@
+/// Weapons that aren't one bullet at a time: shotgun, beam, flames, and what the legends carry.
+namespace mediajel_christmas
+
+/// Half the angle a shotgun and a flamethrower cover, in radians.
+const SHOT_CONE: f32 = 0.6
+const FLAME_CONE: f32 = 0.45
+/// How far a shotgun throws somebody back.
+const THROW: f32 = 1.2
+const BEAM_COLD: f32 = 0.6
+/// Two beams point at least this far apart.
+const BEAM_GAP: f32 = 0.35
+const FLAME_TIME: f32 = 1.5
+const FLAME_HARM: f32 = 9.0
+/// Burning ground: how wide, for how long, and steps between two patches.
+const BLAZE_REACH: f32 = 1.2
+const BLAZE_LEFT: f32 = 4.0
+const BLAZE_EVERY: u64 = 20
+const SHARD_COLD: f32 = 1.5
+const BALL_SPLASH: f32 = 1.6
+
+/// Whoever stands in a cone towards a zombie, the nearest first.
+priv fn Game.in_cone(g: Game, u: Unit, zombie: u64, reach: f32, half: f32, count: u64) -> Vec<u64> {
+    let to = std.f32.atan2(g.zombies[zombie].y - u.y, g.zombies[zombie].x - u.x)
+    let crowd = [i for i in herd_near(g, u.x, u.y, reach) if angle_between(to, std.f32.atan2(g.zombies[i].y - u.y, g.zombies[i].x - u.x)).abs() <= half]
+    g.nearest_of(u, crowd, count)
+}
+
+pub fn Game.fire_shotgun(mut g: Game, u: Unit, zombie: u64, damage: f32, count: u64, throws: bool) {
+    let hit = g.in_cone(u, zombie, Hero.Jesuscita.weapon().range, SHOT_CONE, count)
+    g.shoot_at(GunRound { x: u.x, y: u.y, z: 0.7, barrel: 0.45, damage, loud: 9.0 }, zombie, true)
+    for i in hit {
+        if i != zombie { g.shoot(i, damage, u.x, u.y) }
+        if throws { g.drag(i, u.x, u.y, - THROW) }
+    }
+}
+
+/// Burns and slows whoever stands in a line, for the moment.
+pub fn Game.shine_beam(mut g: Game, u: Unit, zombie: u64, damage: f32, count: u64) {
+    let away = std.f32.max(g.gap_to(u, zombie), 0.01)
+    let way = ((g.zombies[zombie].x - u.x) / away, (g.zombies[zombie].y - u.y) / away)
+    let reach = Hero.Lauren.weapon().range
+    g.effects.push(Effect { kind: .Beam, x: u.x, y: u.y, z: 0.8, x2: u.x + way.0 * reach, y2: u.y + way.1 * reach, life: 0.12, quiet: true })
+    let from: f32 = 0.0
+    for _ in 0..count {
+        let .Some((next, far)) = g.next_in_line(u.x, u.y, way, from) else { return }
+        if far > reach { return }
+        g.wound(next, damage, .Fire)
+        g.chill(next, BEAM_COLD)
+        from = far
+    }
+}
+
+/// The nearest zombie in quite another direction.
+pub fn Game.beside(g: Game, u: Unit, zombie: u64) -> Option<u64> {
+    let to = std.f32.atan2(g.zombies[zombie].y - u.y, g.zombies[zombie].x - u.x)
+    let others = [i for i in herd_near(g, u.x, u.y, Hero.Lauren.weapon().range)
+        if angle_between(to, std.f32.atan2(g.zombies[i].y - u.y, g.zombies[i].x - u.x)).abs() > BEAM_GAP]
+    let near = g.nearest_of(u, others, 1)
+    if near.is_empty() { .None } else { .Some(near[0]) }
+}
+
+pub fn Game.throw_flames(mut g: Game, u: Unit, zombie: u64, damage: f32, count: u64, ground: bool) {
+    let reach = Hero.Ali.weapon().range
+    let z = g.zombies[zombie]
+    let away = std.f32.max(g.gap_to(u, zombie), 0.01)
+    g.effects.push(Effect { kind: .Flame, x: u.x, y: u.y, z: 0.7, x2: u.x + (z.x - u.x) / away * reach, y2: u.y + (z.y - u.y) / away * reach, life: 0.35, quiet: true })
+    for i in g.in_cone(u, zombie, reach, FLAME_CONE, count) {
+        g.wound(i, damage, .Fire)
+        g.ignite(i, FLAME_TIME, FLAME_HARM * g.weapon_power(u))
+    }
+    if ground && g.ticks % BLAZE_EVERY < 3 { g.boosts.patches.push(Patch { deed: .Blaze, x: z.x, y: z.y, reach: BLAZE_REACH, left: BLAZE_LEFT }) }
+}
+
+pub fn Game.chill(mut g: Game, i: u64, cold: f32) { g.zombies[i].cold = std.f32.max(g.zombies[i].cold, cold) }
+
+/// A cannonball, which flies like a grenade.
+pub fn Game.lob_ball(mut g: Game, u: Unit, zombie: u64, damage: f32) {
+    let z = g.zombies[zombie]
+    let ahead = GRENADE_FLIGHT / STEP
+    g.shots.push(Shot { kind: .Grenade, x: u.x, y: u.y, z: 0.9, to_x: z.x + z.dx * ahead, to_y: z.y + z.dy * ahead, age: 0.0, flight: GRENADE_FLIGHT, damage,
+        splash: BALL_SPLASH, by: g.report.hand })
+    g.report.shots += 1
+    cue_once(mut g, .Shell)
+}
+
+pub fn Game.swing_chains(mut g: Game, u: Unit, damage: f32, count: u64) {
+    let reach = Hero.Krampus.weapon().range
+    g.effects.push(Effect { kind: .Pulse, x: u.x, y: u.y, size: reach, life: 0.25, quiet: true })
+    for i in g.nearest_of(u, herd_near(g, u.x, u.y, reach), count) { g.wound(i, damage) }
+}

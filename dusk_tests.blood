@@ -1,0 +1,259 @@
+namespace mediajel_christmas
+
+/// A game at the dawn of a day, with a headquarters that can't fall.
+priv fn eve_of(day: u64, seed: u64, difficulty: u64 = 1) -> Game {
+    let g = Game.new(seed * 31 + 5)
+    g.start(crew_of([.Dana]), difficulty)
+    g.buildings[0].hp = 1.0e9
+    if day > 1 {
+        g.day = day - 2
+        g.time = DAY_LEN - STEP * 0.5
+        g.tick()
+        everybody_picks(mut g)
+    }
+    g.zombies.clear()
+    g.news.clear()
+    g.cues.clear()
+    g
+}
+
+/// How near the nearest of tonight's swarm is to any building.
+priv fn nearest_to_town(g: Game) -> f32 {
+    let nearest: f32 = 999.0
+    for z in g.zombies {
+        if z.hp <= 0.0 || z.mood == .Asleep { continue }
+        for b in g.buildings { if b.up { nearest = std.f32.min(nearest, b.away(z.x, z.y)) } }
+    }
+    nearest
+}
+
+/// No shot is fired, and headquarters stands.
+priv fn hold_fire(mut g: Game) {
+    g.ammo = 0.0
+    g.buildings[0].hp = 1.0e9
+    for u in mut g.units {
+        u.hp = u.full
+        u.clock = 9.0
+    }
+}
+
+/// Seconds after dusk when the first of them is at the edge of town.
+priv fn first_there(mut g: Game) -> f32 {
+    for _ in 0..4000 {
+        hold_fire(mut g)
+        g.tick()
+        if nearest_to_town(g) < 2.0 { return g.time + g.foes.late - DUSK }
+    }
+    999.0
+}
+
+priv fn a_moment(mut g: Game) { for _ in 0..2 { g.tick() } }
+
+/// Everybody who came tonight falls, but for so many.
+priv fn leave_only(mut g: Game, many: u64) {
+    let standing: u64 = 0
+    for i in 0..g.zombies.len() {
+        if g.zombies[i].hp <= 0.0 || g.zombies[i].mood == .Asleep { continue }
+        standing += 1
+        if standing > many { g.zombies[i].hp = 0.0 }
+    }
+}
+
+priv fn into_the_night(mut g: Game, seconds: f32) {
+    while g.time + g.foes.late < DUSK + seconds {
+        assert g.screen == .Playing
+        hold_fire(mut g)
+        g.tick()
+    }
+}
+
+// ---- On time ----
+
+test "the first of them are at the edge of town ten to fifteen seconds after dusk" (seed: u64) {
+    let at = first_there(mut eve_of(1, seed))
+    assert at >= 10.0
+    assert at <= 15.0
+}
+
+test "from every side, and just as punctually to a large walled town" {
+    for side in 0..4 {
+        let g = eve_of(10, 3 + side)
+        assert g.night(10).sides() == 4
+        for i in 0..29 {
+            for (x, y) in [(49u64 + i, 49u64), (49u64 + i, 78u64), (49u64, 49u64 + i), (78u64, 49u64 + i)] { if g.sites[cell(x, y)] == 0 { let _ = g.raise(.Wall, x, y) } }
+        }
+        for b in mut g.buildings { b.hp = 1.0e9 }
+        // One side alone, and few enough for a quick test.
+        let nth: u64 = 0
+        g.arrivals.retain { a =>
+            nth += 1
+            a.side == side_at(side) && nth % 8 == 0 && !a.breed.is_boss()
+        }
+        g.tonight = g.arrivals.len()
+        let at = first_there(mut g)
+        assert at >= 10.0
+        assert at <= 15.0
+    }
+}
+
+test "they set out by day, but the town has the light to itself" {
+    let g = eve_of(3, 4)
+    let seen = false
+    while !g.is_night() {
+        g.tick()
+        if g.zombies.any({ z => z.mood == .Walking }) { seen = true }
+        assert nearest_to_town(g) > 5.0
+    }
+    assert seen
+}
+
+test "a big swarm still comes in waves" {
+    let g = eve_of(13, 2)
+    g.time = 20.0
+    g.muster()
+    let quick = [a.at for a in g.arrivals if a.breed == .Shambler]
+    assert quick.len() > 1000
+    for i in 1..g.arrivals.len() { assert g.arrivals[i].at <= g.arrivals[i - 1].at + 0.002 }
+    assert g.arrivals.all({ a => a.at >= 20.0 && a.x > 0.0 })
+}
+
+// ---- The dark holds ----
+
+test "it stays dark until nineteen in twenty are down, and then day breaks at once" {
+    let g = eve_of(2, 6)
+    let tonight = g.tonight
+    into_the_night(mut g, 62.0)
+    assert g.arrivals.is_empty() && g.left_tonight() == tonight
+    // The planned night is long over, and nothing gets lighter.
+    assert g.is_night() && g.day == 1 && g.time < DAY_LEN - 7.9 && g.darkness() == 1.0
+    leave_only(mut g, tonight / 20 + 1)
+    a_moment(mut g)
+    assert g.nights_held() == 1 && g.time < DAY_LEN - 7.9
+    leave_only(mut g, tonight / 20)
+    a_moment(mut g)
+    assert g.nights_held() == 2 && g.day == 1
+    for _ in 0..300 { if g.screen == .Playing { g.tick() } }
+    assert g.screen == .Leveling && g.day == 2 && g.nights_held() == 2
+    assert g.left_tonight() == g.tonight
+    assert g.zombies.all({ z => z.mood == .Asleep })
+}
+
+test "a swarm that's beaten early brings an early dawn" {
+    let g = eve_of(1, 2)
+    into_the_night(mut g, 25.0)
+    g.arrivals.clear()
+    leave_only(mut g, 0)
+    a_moment(mut g)
+    assert g.nights_held() == 1 && g.time >= DAY_LEN - 8.0 && g.time < DAY_LEN - 7.8
+}
+
+test "a night counts for the score the moment the swarm is beaten" {
+    let g = eve_of(7, 6)
+    into_the_night(mut g, 30.0)
+    g.arrivals.clear()
+    leave_only(mut g, 0)
+    g.bury()
+    let before = g.score()
+    g.tick()
+    assert g.screen == .Playing && g.day == 6
+    assert g.score() == before + NIGHT_POINTS
+    for _ in 0..300 { if g.screen == .Playing { g.tick() } }
+    assert g.day == 7 && g.score() < before + 2 * NIGHT_POINTS
+}
+
+test "there's no early dawn while a boss stands" {
+    let g = eve_of(5, 6)
+    into_the_night(mut g, 20.0)
+    g.arrivals.clear()
+    leave_only(mut g, 0)
+    g.add_boss(.Butcher, 20.0, 64.0)
+    for _ in 0..30 { g.tick() }
+    assert g.nights_held() == 4
+    leave_only(mut g, 0)
+    a_moment(mut g)
+    assert g.nights_held() == 5
+}
+
+// ---- Nights that would never end ----
+
+test "sleepers never hold up the dawn" {
+    let g = eve_of(1, 3)
+    into_the_night(mut g, 20.0)
+    g.arrivals.clear()
+    g.zombies.clear()
+    for i in 0..20 { g.add_zombie(.Shambler, 12.0 + i.to_f32(), 12.0, .Asleep) }
+    a_moment(mut g)
+    assert g.nights_held() == 1
+}
+
+test "after one and a half times its length a night is over anyway, and whoever is left keeps coming by day" {
+    let g = eve_of(1, 3)
+    into_the_night(mut g, 20.0)
+    g.zombies.clear()
+    g.arrivals.clear()
+    let _ = g.raise(.Wall, 70, 64)
+    g.buildings[1].hp = 1.0e9
+    for _ in 0..12 { g.add_zombie(.Shambler, 74.0, 64.5, .Walking) }
+    into_the_night(mut g, 67.0)
+    assert g.nights_held() == 0 && g.is_night()
+    into_the_night(mut g, 68.0)
+    assert g.nights_held() == 1
+    for _ in 0..300 { if g.screen == .Playing { g.tick() } }
+    assert g.day == 1
+    assert g.zombies.count({ z => z.hp > 0.0 && z.mood != .Asleep }) == 12
+}
+
+test "the longest night isn't longer because some of them haven't set out" {
+    let g = eve_of(1, 3)
+    into_the_night(mut g, 60.0)
+    g.arrivals.push(Arrival { at: 500.0, breed: .Shambler, side: .North })
+    into_the_night(mut g, 68.0)
+    assert g.nights_held() == 1
+    for _ in 0..300 { if g.screen == .Playing { g.tick() } }
+    // They come with the next night's.
+    assert g.day == 1 && g.left_tonight() > g.tonight
+}
+
+test "bloaters that fall at dawn don't burst" {
+    let g = eve_of(1, 3)
+    into_the_night(mut g, 20.0)
+    g.arrivals.clear()
+    g.zombies.clear()
+    g.add_zombie(.Bloater, 70.0, 64.0, .Walking)
+    for _ in 0..400 {
+        if g.screen != .Playing { break }
+        g.tick()
+        assert !g.cues.contains(.Burst)
+        g.cues.clear()
+    }
+    assert g.day == 1 && g.killed > 0
+}
+
+test "the page can say how many more must fall" {
+    let g = eve_of(2, 6)
+    into_the_night(mut g, 62.0)
+    leave_only(mut g, g.tonight / 20 + 12)
+    assert g.until_day() == 12
+    assert g.night_line().contains("Dawn when 12 more are down")
+    leave_only(mut g, 0)
+    g.add_boss(.Butcher, 20.0, 64.0)
+    g.sort_herd()
+    g.step_horde()
+    assert g.night_line().contains("Dawn when The Butcher is down")
+}
+
+test "whoever stays until dawn stays through the longest night" {
+    let g = eve_of(1, 3)
+    into_the_night(mut g, 5.0)
+    let stay = g.until_dawn()
+    into_the_night(mut g, 60.0)
+    assert (g.until_dawn() - (stay - 55.0)).abs() < 0.1
+    let waited: f32 = 0.0
+    while g.day == 0 {
+        hold_fire(mut g)
+        a_moment(mut g)
+        waited += STEP * 2.0
+    }
+    // Day breaks at the latest possible moment, and that's when their time is up.
+    assert (waited - (stay - 55.0)).abs() < 0.5
+}

@@ -1,0 +1,361 @@
+/// The town: what may be built where, what it earns, and what happens when it's bitten to pieces.
+namespace mediajel_christmas
+
+/// Cells left empty along the edge of the map.
+const MARGIN: u64 = 10
+/// How far from the rest of the town a building may stand.
+const TOWN_REACH: f32 = 12.0
+const HQ_MID: f32 = 64.0
+
+/// Seconds a damaged building has to be left alone before it mends, and the share it gets back per second.
+const MEND_WAIT: f32 = 10.0
+const MEND_RATE: f32 = 0.02
+const SENTRY_LIFE: f32 = 40.0
+/// Seconds between two lines about broken walls.
+const WALL_NEWS_WAIT: f32 = 6.0
+
+priv fn town_is_wall(k: Kind) -> bool { k == .Wall || k == .Gate }
+
+priv fn town_is_defence(k: Kind) -> bool {
+    town_is_wall(k) || k == .GunNest || k == .FrostCannon || k == .MortarPit || k == .TeslaTree || k == .Floodlight
+}
+
+priv fn town_name(k: Kind) -> str {
+    match k {
+        .Hq => "Headquarters",
+        .Bunkhouse => "Bunkhouse",
+        .Accounts => "Accounts",
+        .Generator => "Generator",
+        .Armory => "Armory",
+        .Wall => "Wall",
+        .Gate => "Gate",
+        .GunNest => "Gun nest",
+        .FrostCannon => "Frost cannon",
+        .MortarPit => "Mortar pit",
+        .TeslaTree => "Tesla tree",
+        .Floodlight => "Floodlight",
+        .Sentry => "Sentry",
+    }
+}
+
+// ---- What it costs and what it gives ----
+
+pub fn Game.price(g: Game, kind: Kind) -> f32 {
+    let cost = kind.plan().cost
+    if town_is_defence(kind) && g.leads(.Ben) { cost *= 0.85 }
+    if town_is_wall(kind) { cost *= g.with(.Robert, 0.7) }
+    (cost * g.with(.Verdel, 0.92)).round()
+}
+
+pub fn Game.full_health(g: Game, kind: Kind) -> f32 {
+    let more = 1.0 + (if town_is_wall(kind) { g.gift_share(.SteelPlate) } else { 0.0 })
+    let firm: f32 = 1.0
+    if town_is_wall(kind) { firm = g.with(.Tim, 1.25) * (if g.leads(.Nutcracker) { 1.25 } else { 1.0 }) }
+    if kind == .Hq && g.leads(.Ali) { firm = 1.3 }
+    kind.plan().health * more * firm * g.steel()
+}
+
+pub fn Game.beds(g: Game) -> f32 {
+    let bunk = Kind.plan(.Bunkhouse).beds + (2.0 * g.gift_share(.BunkBeds)).round()
+    let total: f32 = if g.leads(.Sadie) { 12.0 } else { 0.0 }
+    if g.hired(.Kim) { total += 6.0 }
+    for b in g.buildings {
+        if !b.up { continue }
+        total += if b.kind == .Bunkhouse { bunk } else { b.kind.plan().beds }
+    }
+    total
+}
+
+/// Everyone who needs a bed: those who run the buildings, and the guards.
+pub fn Game.crew(g: Game) -> f32 {
+    let total: f32 = 0.0
+    for b in g.buildings { if b.up { total += b.kind.plan().crew } }
+    for u in g.units { if u.role == .Guard && u.hp > 0.0 { total += 1.0 } }
+    total
+}
+
+pub fn Game.supply(g: Game) -> f32 {
+    let total: f32 = 0.0
+    for b in g.buildings { if b.up { total += b.kind.plan().supply * (if b.kind == .Generator { g.with(.JohnJoseph, 1.3) } else { 1.0 }) } }
+    if g.leads(.Dana) { total * 1.5 } else { total }
+}
+
+pub fn Game.draw(g: Game) -> f32 {
+    let total: f32 = 0.0
+    for b in g.buildings { if b.up { total += b.kind.plan().draw * (if b.kind == .TeslaTree { g.with(.JC, 0.5) } else { 1.0 }) } }
+    total
+}
+
+/// How well the town runs, 0 to 1: the worse of people to jobs and power to demand.
+pub fn Game.output(g: Game) -> f32 {
+    let people = g.beds() / std.f32.max(1.0, g.crew())
+    std.f32.clamp(std.f32.min(people, g.power_share()), 0.0, 1.0)
+}
+
+/// Power next to demand.
+pub fn Game.power_share(g: Game) -> f32 { if g.boosts.uptime > 0.0 { 1.0 } else { g.supply() / std.f32.max(1.0, g.draw()) } }
+
+/// Dollars a second as the town runs now: `output` is already in it.
+pub fn Game.income(g: Game) -> f32 {
+    let accounts: f32 = if g.leads(.Hannah) { 1.4 } else { 1.0 }
+    let total: f32 = 0.0
+    for b in g.buildings {
+        if !b.up { continue }
+        let income = b.kind.plan().income
+        total += if b.kind == .Accounts { income * accounts } else { income }
+    }
+    let more: f32 = 1.0
+    if g.leads(.Cortney) { more += 0.2 }
+    more += 0.3 * g.gift_share(.SecretSanta) + 0.12 * g.rank(.Payroll)
+    total * more * g.with(.Cherry, 1.08) * g.terms().money * g.output()
+}
+
+pub fn Game.ammo_store(g: Game) -> f32 {
+    let total: f32 = 0.0
+    for b in g.buildings { if b.up { total += b.kind.plan().ammo_store } }
+    total
+}
+
+/// Ammunition made per second, `output` included.
+pub fn Game.ammo_made(g: Game) -> f32 {
+    let total: f32 = 0.0
+    for b in g.buildings { if b.up { total += b.kind.plan().ammo } }
+    let more: f32 = 1.0 + 0.5 * g.gift_share(.NightCrew) + 0.25 * g.rank(.Munitions)
+    total * more * g.with(.Ramon, 1.3) * g.output()
+}
+
+// ---- Building ----
+
+/// Why this can't be built here, if it can't. What's wrong with the spot comes first: that's what moving helps with.
+pub fn Game.refusal(g: Game, kind: Kind, x: u64, y: u64) -> Option<Refusal> {
+    if g.screen != .Playing { return .Some(.NotPlaying) }
+    if kind == .Hq || kind == .Sentry { return .Some(.Locked) }
+    if g.spot_refusal(kind, x, y) is .Some(why) { return .Some(why) }
+    let plan = kind.plan()
+    if g.cash < g.price(kind) { return .Some(.NoCash) }
+    if plan.crew > 0.0 && g.crew() + plan.crew > g.beds() { return .Some(.NoCrew) }
+    if plan.draw > 0.0 && g.draw() + plan.draw > g.supply() { return .Some(.NoPower) }
+    .None
+}
+
+priv fn Game.spot_refusal(g: Game, kind: Kind, x: u64, y: u64) -> Option<Refusal> {
+    let size = kind.plan().size
+    let last = MAP - MARGIN - size
+    if x < MARGIN || y < MARGIN || x > last || y > last { return .Some(.OffMap) }
+    for cy in y..y + size {
+        for cx in x..x + size {
+            let c = cell(cx, cy)
+            let ground = g.ground[c]
+            if g.sites[c] != 0 || ground.blocks() || ground == .Ice { return .Some(.Blocked) }
+        }
+    }
+    if !g.in_reach(x, y, size) { return .Some(.TooFar) }
+    for u in g.units { if !u.out && town_covers(x, y, size, u.x, u.y) { return .Some(.Blocked) } }
+    for z in g.zombies { if z.hp > 0.0 && town_covers(x, y, size, z.x, z.y) { return .Some(.ZombiesNear) } }
+    .None
+}
+
+/// Whether a point lies on a square of cells.
+priv fn town_covers(x: u64, y: u64, size: u64, px: f32, py: f32) -> bool {
+    let left = x.to_f32()
+    let top = y.to_f32()
+    let side = size.to_f32()
+    px >= left && px < left + side && py >= top && py < top + side
+}
+
+/// Whether some building other than a wall stands close enough, measured from edge to edge.
+priv fn Game.in_reach(g: Game, x: u64, y: u64, size: u64) -> bool {
+    for b in g.buildings {
+        if !b.up || town_is_wall(b.kind) { continue }
+        let other = b.kind.plan().size
+        let dx = town_gap(x, size, b.x, other)
+        let dy = town_gap(y, size, b.y, other)
+        if dx * dx + dy * dy <= TOWN_REACH * TOWN_REACH { return true }
+    }
+    false
+}
+
+/// Free cells between two stretches of cells, 0 when they touch or overlap.
+priv fn town_gap(a: u64, a_size: u64, b: u64, b_size: u64) -> f32 {
+    if a >= b + b_size { return (a - b - b_size).to_f32() }
+    if b >= a + a_size { return (b - a - a_size).to_f32() }
+    0.0
+}
+
+pub fn Game.place(mut g: Game, kind: Kind, x: u64, y: u64) -> Option<Refusal> {
+    if g.refusal(kind, x, y) is .Some(why) { return .Some(why) }
+    g.spend(g.price(kind))
+    let i = g.raise(kind, x, y)
+    g.built += 1
+    g.dust(i, .Dust)
+    g.cues.push(.Place)
+    .None
+}
+
+/// Puts a building up without asking, in the first free slot. Answers its index.
+pub fn Game.raise(mut g: Game, kind: Kind, x: u64, y: u64) -> u64 {
+    let slot = g.buildings.len()
+    for i in 0..g.buildings.len() {
+        if !g.buildings[i].up {
+            slot = i
+            break
+        }
+    }
+    town_put_up(mut g, slot, kind, x, y)
+    slot
+}
+
+/// Puts a building up in the slot given, which is free or one past the last.
+priv fn town_put_up(mut g: Game, slot: u64, kind: Kind, x: u64, y: u64) {
+    let left: f32 = if kind == .Sentry { SENTRY_LIFE } else { -1.0 }
+    let b = Building { kind, x, y, hp: g.full_health(kind), left }
+    if slot < g.buildings.len() { g.buildings[slot] = b } else { g.buildings.push(b) }
+    g.mark_site(b, 0, (slot + 1).to_u16())
+    g.town_changed()
+}
+
+priv fn Game.town_changed(mut g: Game) {
+    g.layout += 1
+    g.stale = true
+}
+
+/// Turns the building's cells from one site number to another and leaves its neighbours' cells alone.
+priv fn Game.mark_site(mut g: Game, b: Building, from: u16, to: u16) {
+    let size = b.kind.plan().size
+    for y in b.y..std.num.min(b.y + size, MAP) {
+        for x in b.x..std.num.min(b.x + size, MAP) {
+            let c = cell(x, y)
+            if g.sites[c] == from { g.sites[c] = to }
+        }
+    }
+}
+
+priv fn Game.take_down(mut g: Game, i: u64) {
+    g.buildings[i].up = false
+    g.buildings[i].hp = 0.0
+    // Down slots have no use for their clock: for a wall it counts until walls may make the news again.
+    g.buildings[i].clock = 0.0
+    g.mark_site(g.buildings[i], (i + 1).to_u16(), 0)
+    g.town_changed()
+}
+
+priv fn Game.dust(mut g: Game, i: u64, kind: Fx) {
+    let b = g.buildings[i]
+    let life: f32 = if kind == .Collapse { 1.2 } else { 0.5 }
+    g.effects.push(Effect { kind, x: b.mid_x(), y: b.mid_y(), size: b.kind.plan().size.to_f32(), life })
+}
+
+pub fn Game.building_at(g: Game, x: f32, y: f32) -> Option<u64> {
+    if !on_map(x, y) { return .None }
+    let site = g.sites[cell_at(x, y)].to_u64()
+    if site == 0 { .None } else { .Some(site - 1) }
+}
+
+/// Takes a building down for half its price.
+pub fn Game.sell(mut g: Game, x: u64, y: u64) -> Option<Refusal> {
+    if g.screen != .Playing { return .Some(.NotPlaying) }
+    let .Some(i) = g.building_at(x.to_f32() + 0.5, y.to_f32() + 0.5) else { return .Some(.CantSell) }
+    let kind = g.buildings[i].kind
+    if kind == .Hq || kind == .Sentry { return .Some(.CantSell) }
+    g.gain(g.price(kind) * 0.5)
+    g.take_down(i)
+    g.dust(i, .Dust)
+    g.cues.push(.Sell)
+    .None
+}
+
+// ---- Damage ----
+
+pub fn Game.damage_building(mut g: Game, i: u64, damage: f32) {
+    if i >= g.buildings.len() || !g.buildings[i].up || g.shielded(g.buildings[i]) { return }
+    g.buildings[i].hp -= damage
+    g.buildings[i].quiet = 0.0
+    if g.buildings[i].hp <= 0.0 { g.collapse(i) }
+}
+
+priv fn Game.collapse(mut g: Game, i: u64) {
+    let b = g.buildings[i]
+    g.take_down(i)
+    g.dust(i, .Collapse)
+    g.report.lost += 1
+    g.gain(g.price(b.kind) * g.salvage())
+    g.cues.push(.Collapse)
+    match b.kind {
+        .Hq => {
+            g.screen = .Lost
+            g.cues.push(.Lose)
+            g.news.push("Headquarters is lost.")
+        }
+        .Bunkhouse => g.turn_residents(b),
+        .Wall | .Gate => g.report_breach(i),
+        _ => g.news.push("${town_name(b.kind)} lost."),
+    }
+}
+
+/// Half the people in a house get out. The other half come back.
+priv fn Game.turn_residents(mut g: Game, b: Building) {
+    let more = g.gift_share(.BunkBeds).round().to_u64()
+    let turned = (b.kind.plan().beds * 0.5).to_u64() + more
+    for _ in 0..turned {
+        let x = b.mid_x() + g.random() * 1.6 - 0.8
+        let y = b.mid_y() + g.random() * 1.6 - 0.8
+        g.add_zombie(.Turned, x, y, .Walking)
+    }
+    g.lost_people += turned
+    g.news.push("Bunkhouse lost. ${town_count(turned)} people turned.")
+}
+
+priv fn town_count(n: u64) -> str {
+    match n {
+        4 => "Four",
+        5 => "Five",
+        _ => "$n",
+    }
+}
+
+priv fn Game.report_breach(mut g: Game, i: u64) {
+    for b in g.buildings { if !b.up && town_is_wall(b.kind) && b.clock > 0.0 { return } }
+    g.buildings[i].clock = WALL_NEWS_WAIT
+    let dx = g.buildings[i].mid_x() - HQ_MID
+    let dy = g.buildings[i].mid_y() - HQ_MID
+    let side = if dx.abs() > dy.abs() {
+        if dx > 0.0 { "east" } else { "west" }
+    } else {
+        if dy > 0.0 { "south" } else { "north" }
+    }
+    g.news.push("The wall is broken on the $side side.")
+}
+
+// ---- Time ----
+
+pub fn Game.step_town(mut g: Game) {
+    g.gain(g.income() * STEP)
+    let store = g.ammo_store()
+    g.ammo = std.f32.min(store, g.ammo + g.ammo_made() * STEP)
+    let mends = !g.is_night() || g.leads(.Megan)
+    for i in 0..g.buildings.len() {
+        let b = g.buildings[i]
+        g.buildings[i].age = b.age + STEP
+        g.buildings[i].quiet = b.quiet + STEP
+        if !b.up {
+            g.buildings[i].clock = std.f32.max(0.0, b.clock - STEP)
+            continue
+        }
+        if mends && b.quiet > MEND_WAIT / g.mending() { g.mend(i) }
+        if b.left > 0.0 { g.wear_out(i) }
+    }
+}
+
+priv fn Game.mend(mut g: Game, i: u64) {
+    let full = g.full_health(g.buildings[i].kind)
+    let hp = g.buildings[i].hp
+    if hp < full { g.buildings[i].hp = std.f32.min(full, hp + full * MEND_RATE * g.mending() * STEP) }
+}
+
+/// A sentry's battery runs down.
+priv fn Game.wear_out(mut g: Game, i: u64) {
+    g.buildings[i].left -= STEP
+    if g.buildings[i].left > 0.0 { return }
+    g.take_down(i)
+    g.dust(i, .Dust)
+}

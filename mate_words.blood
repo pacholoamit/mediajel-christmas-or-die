@@ -1,0 +1,66 @@
+/// What the page says about the contractors. They're real people: nothing here says more than their title does.
+namespace mediajel_christmas
+
+pub struct Card {
+    pub name: str
+    pub call: str
+    pub role: str
+    pub buff: str
+    pub skill: str
+    pub does: str
+}
+
+pub fn Mate.card(m: Mate) -> Card {
+    match m {
+        .Pacholo => Card { name: "Pacholo Amit", call: "Pacholo", role: "Serial Tokenmaxxer",
+            buff: "Levels need 12% less experience.", skill: "Swarm It", does: "Three gun drones circle the hero for 20 seconds." },
+        .Sean => Card { name: "Sean Rizarre Reyes", call: "Sean", role: "Software Engineer",
+            buff: "Everyone fires 5% faster.", skill: "Hot Reload", does: "Every gun fires 40% faster for 6 seconds." },
+        .Cherry => Card { name: "Cherry Balosa", call: "Cherry", role: "Accounts Receivable Assistant",
+            buff: "8% more income.", skill: "Final Notice", does: "For 8 seconds, every zombie that drops pays $$2." },
+        .JohnJoseph => Card { name: "John Joseph Yambao", call: "John Joseph", role: "DevOps Engineer",
+            buff: "Generators give 30% more.", skill: "Auto Scaling", does: "Two sentry guns for 30 seconds." },
+        .Royce => Card { name: "Royce Adaro", call: "Royce", role: "Senior Paid Media Manager, Programmatic",
+            buff: "Gun nests hit 10% harder.", skill: "Real-Time Bid", does: "Twelve hard shots at the twelve nearest." },
+        .Verdel => Card { name: "Verdel Manzano", call: "Verdel", role: "Software Engineer",
+            buff: "Buildings cost 8% less.", skill: "Force Push", does: "A shockwave throws the crowd back." },
+        .Kim => Card { name: "Kim Umali", call: "Kim", role: "CRM Administrator",
+            buff: "Finds beds for 6 more people.", skill: "Call List", does: "Two armed colleagues for 45 seconds." },
+        .Kai => Card { name: "Kai Calaguas", call: "Kai", role: "Senior Data Analyst, Media Ops",
+            buff: "People hit 20% harder.", skill: "Segment", does: "A marked crowd takes 50% more damage for 8 seconds." },
+        .Robert => Card { name: "Robert Padama", call: "Robert", role: "Webflow Developer",
+            buff: "Walls and gates cost 30% less.", skill: "Drag and Drop", does: "Walls and gates within 12 cells are whole again." },
+        .Nerisa => Card { name: "Nerisa", call: "Nerisa", role: "Senior Media Manager",
+            buff: "Strikes are ready 15% sooner.", skill: "Prime Time", does: "Both strikes are ready 15 seconds sooner." },
+        .Tim => Card { name: "Tim Martinez", call: "Tim", role: "Senior Technical SEO Coordinator",
+            buff: "Walls and gates take 25% more.", skill: "Broken Links", does: "Five mines on one spot." },
+        .Benedict => Card { name: "Benedict De la Cruz", call: "Benedict", role: "Media Strategist",
+            buff: "Mortars hit 15% harder.", skill: "Flight Plan", does: "Six blasts in a line from the hero." },
+        .Ramzel => Card { name: "Ramzel Tan", call: "Ramzel", role: "Junior Software Engineer",
+            buff: "People walk 15% faster.", skill: "Pull Request", does: "Pulls a crowd together on one spot." },
+        .JackyLou => Card { name: "Jacky Lou Ocampo", call: "Jacky Lou", role: "SEO Manager",
+            buff: "Frost lasts 25% longer.", skill: "Crawl Budget", does: "Everything near goes at half speed for 7 seconds." },
+        .Cleo => Card { name: "Cleo Impang", call: "Cleo", role: "Agency, Creative",
+            buff: "Gift bombs hit a 20% wider area.", skill: "Big Idea", does: "A decoy the swarm runs to for 6 seconds." },
+        .Dorothy => Card { name: "Dorothy Vargas", call: "Dorothy", role: "Project Manager",
+            buff: "Hero abilities are ready 15% sooner.", skill: "Deadline", does: "The hero's ability is ready 20 seconds sooner." },
+        .JC => Card { name: "JC Dimazana", call: "JC", role: "Junior Software Engineer",
+            buff: "Tesla trees need half the power.", skill: "Stack Trace", does: "Lightning through twelve zombies." },
+        .Russell => Card { name: "Russell Barnes", call: "Russell", role: "Junior Software Developer",
+            buff: "The hero's own weapon hits 60% harder.", skill: "Unit Test", does: "One shot through everything in a line." },
+        .Mart => Card { name: "Mart Villos", call: "Mart", role: "Junior Software Engineer",
+            buff: "Runners are 10% slower.", skill: "Merge Conflict", does: "A crowd fights itself for 5 seconds." },
+        .Ramon => Card { name: "Ramon Lorenzo Gerzon", call: "Ramon", role: "Director of Media Operations",
+            buff: "30% more ammunition.", skill: "All Channels", does: "Every gun nest shoots at two at once for 6 seconds." },
+        .Lal => Card { name: "Lal Khatri", call: "Lal", role: "SEO",
+            buff: "Guns reach 4% farther.", skill: "Page One", does: "Every gun reaches 25% farther for 10 seconds." },
+    }
+}
+
+/// For the page: name, title, buff, skill, what it does, and 1 if it needs a spot on the ground. Empty when there's nobody.
+pub fn mate_line(i: u64) -> str {
+    if i >= MATE_COUNT { return "" }
+    let c = mate_at(i).card()
+    let aims = if mate_at(i).aims() { "1" } else { "0" }
+    "${c.name}$TAB${c.role}$TAB${c.buff}$TAB${c.skill}$TAB${c.does}$TAB$aims"
+}

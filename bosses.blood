@@ -1,0 +1,425 @@
+/// The five bosses, one trick each. Numbers to tune are at the top.
+namespace mediajel_christmas
+
+const HOOK_REACH: f32 = 7.0
+const HOOK_EVERY: f32 = 8.0
+const HOOK_HURTS: f32 = 15.0
+/// Seconds he drags somebody along, what that costs them per second, and the share of his health that makes him let go.
+const HOOK_TIME: f32 = 5.0
+const DRAG_HURTS: f32 = 6.0
+const DRAG_NERVE: f32 = 0.04
+
+const LEAP_TIME: f32 = 0.9
+const LEAP_EVERY: f32 = 9.0
+/// How close a wall has to be for a leap, and how far one goes at most.
+const LEAP_RUN: f32 = 2.5
+const LEAP_FAR: f32 = 10.0
+const SLAM_REACH: f32 = 2.5
+const SLAM_PEOPLE: f32 = 45.0
+const SLAM_HOUSES: f32 = 130.0
+const BELL_EVERY: f32 = 11.0
+const BELL_RUNNERS: u64 = 10
+
+/// Reindeer in the dead team, two by two, this far apart.
+pub const TEAM: u64 = 8
+/// Cells a second in open country, and how far from headquarters that begins.
+const STRIDE: f32 = 3.0
+const OPEN_COUNTRY: f32 = 32.0
+const ROW_GAP: f32 = 1.8
+const PAIR_GAP: f32 = 1.6
+/// Damage per second to what's under their hooves. HQ is solid and takes a share of it.
+const TRAMPLE_HOUSES: f32 = 500.0
+const TRAMPLE_HQ: f32 = 0.25
+const TRAMPLE_PEOPLE: f32 = 160.0
+/// Seconds they take to turn, how far they run past the town, and how fast one gets back into line.
+const TURN_TIME: f32 = 2.6
+const RUN_PAST: f32 = 24.0
+const CATCH_UP: f32 = 13.0
+
+/// The Colossus's ice, next to its health, and what shots that can't crack it still chip off.
+pub const ICE: f32 = 0.6
+const CHIP: f32 = 0.1
+const FROST_EVERY: f32 = 6.0
+const COLOSSUS_REACH: f32 = 7.0
+const GUN_FROST: f32 = 4.0
+
+const SONG_EVERY: f32 = 2.5
+const SONG_HEALS: f32 = 0.06
+pub const QUEENS_GUARD: u64 = 8
+const GUARD_RING: f32 = 2.3
+/// She slows down to this once the town is this near.
+const QUEEN_NEAR: f32 = 18.0
+const QUEEN_CREEPS: f32 = 0.25
+
+const BOSS_CASH: f32 = 400.0
+
+/// The run of the dead team: where its head is, which way it goes, how far still, and the pause before the next run.
+@derive(Copy, Hash)
+pub struct Team {
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub dx: f32 = 1.0
+    pub dy: f32 = 0.0
+    pub left: f32 = 0.0
+    pub wait: f32 = 0.0
+}
+
+// ---- Coming and going ----
+
+/// How much faster than usual a boss walks in open country, so that the slowest of them is there while it's still night.
+pub fn stride_of(z: Zombie) -> f32 {
+    if std.f32.hypot(z.x - HQ_MID, z.y - HQ_MID) < OPEN_COUNTRY { return 1.0 }
+    std.f32.max(1.0, STRIDE / z.breed.body().speed)
+}
+
+/// Brings a boss onto the map, with whoever belongs to it.
+pub fn Game.add_boss(mut g: Game, breed: Breed, x: f32, y: f32) {
+    let first = g.zombies.len()
+    let many: u64 = if breed == .Reindeer { TEAM } else { 1 }
+    for k in 0..many {
+        g.add_zombie(breed, x, y, .Walking)
+        g.zombies[first + k].to_x = k.to_f32()
+    }
+    match breed {
+        .Reindeer => {
+            g.foes.team = Team { x, y, wait: 0.5 }
+            g.aim_team()
+        }
+        .Krampus => g.foes.bell = BELL_EVERY * 0.4,
+        .ChoirQueen => {
+            g.foes.queen_x = x
+            g.foes.queen_y = y
+            for k in 0..QUEENS_GUARD {
+                g.add_zombie(.RiotSanta, x, y, .Walking)
+                g.zombies[first + 1 + k].act = .Guarding
+                g.zombies[first + 1 + k].to_x = k.to_f32() * std.f32.TAU / QUEENS_GUARD.to_f32()
+            }
+            // From the start: her guard asks for her before the next step has seen her.
+            g.foes.here |= 1u64 << Breed.index(.ChoirQueen)
+        }
+        _ => {}
+    }
+    let (name, _, helps) = breed.words()
+    g.news.push("$name is here. $helps")
+    g.cues.push(.Boss)
+}
+
+/// A dead boss leaves a crate that's worth a walk. The dead team only when the last of them is taken off the list, for one
+/// blast can fell several at once.
+pub fn Game.fell_boss(mut g: Game, z: Zombie) {
+    if z.breed == .Reindeer && g.zombies.count({ o => o.breed == .Reindeer }) > 1 { return }
+    let (x, y) = g.open_spot(z.x, z.y)
+    g.crates.push(Crate { x, y, cash: BOSS_CASH * g.foes.rank, prize: true })
+    let (name, _, _) = z.breed.words()
+    g.news.push("$name is down and left a crate behind.")
+    g.cues.push(.BossDown)
+    g.shake = std.f32.max(g.shake, 0.8)
+}
+
+/// The turn of a boss. Answers false when it goes on to walk and bite like everyone else.
+pub fn Game.boss_trick(mut g: Game, i: u64) -> bool {
+    match g.zombies[i].breed {
+        .Butcher => g.hook(i),
+        .Krampus => g.leap(i),
+        .Reindeer => g.gallop(i),
+        .Colossus => g.frost_guns(i),
+        .ChoirQueen => g.sing(i),
+        _ => false,
+    }
+}
+
+// ---- The Butcher ----
+
+/// From him to the nearest gun nest, if there's no rock or tree on the way there. Otherwise he takes the common way.
+pub fn Game.nest_for(g: Game, z: Zombie) -> Option<(f32, f32)> {
+    let best: f32 = std.f32.MAX
+    let to: Option<(f32, f32)> = .None
+    for b in g.buildings {
+        let far = std.f32.hypot(b.mid_x() - z.x, b.mid_y() - z.y)
+        if !b.up || b.kind != .GunNest || far >= best { continue }
+        best = far
+        to = .Some((b.mid_x() - z.x, b.mid_y() - z.y))
+    }
+    let .Some((dx, dy)) = to else { return .None }
+    for k in 1..(best * 2.0).to_u64() {
+        let along = k.to_f32() * 0.5 / best
+        if g.ground[cell_at(z.x + dx * along, z.y + dy * along)].blocks() { return .None }
+    }
+    to
+}
+
+priv fn Game.hook(mut g: Game, i: u64) -> bool {
+    let z = g.zombies[i]
+    if z.act == .Busy {
+        g.haul(i)
+        return true
+    }
+    if z.clock > 0.0 { return false }
+    let .Some(p) = g.prey(z.x, z.y, HOOK_REACH) else {
+        g.zombies[i].clock = 0.3
+        return false
+    }
+    g.zombies[i].act = .Busy
+    g.zombies[i].grip = g.units[p].id
+    g.zombies[i].clock = HOOK_TIME
+    // He lets go once his health is down to this.
+    g.zombies[i].to_y = z.hp - z.full * DRAG_NERVE
+    g.bite_person(p, HOOK_HURTS)
+    true
+}
+
+/// Away from town, with somebody behind him.
+priv fn Game.haul(mut g: Game, i: u64) {
+    let z = g.zombies[i]
+    let held = [p for p in 0..g.units.len() if g.units[p].id == z.grip && !g.units[p].out && g.units[p].hp > 0.0]
+    if held.is_empty() || z.clock <= 0.0 || z.hp < z.to_y {
+        g.zombies[i].act = .Nothing
+        g.zombies[i].grip = 0
+        g.zombies[i].clock = HOOK_EVERY
+        return
+    }
+    let p = held[0]
+    let (x, y) = if g.hunt.turn.is_empty() { field_unit(HQ_MID - z.x, HQ_MID - z.y) } else { g.hunt.way(z.x, z.y) }
+    let pace = g.pace_of(z) * 1.3
+    g.zombies[i].mood = .Walking
+    g.shift(i, -x * pace, -y * pace, z.breed.body().radius)
+    g.zombies[i].heading = std.f32.atan2(-y, -x)
+    g.units[p].hp -= DRAG_HURTS * STEP
+    g.pull_unit(p, z.x + x * 1.4, z.y + y * 1.4)
+}
+
+/// Pulls somebody towards a spot, but never into a wall or a tree.
+priv fn Game.pull_unit(mut g: Game, p: u64, x: f32, y: f32) {
+    let u = g.units[p]
+    let far = std.f32.hypot(x - u.x, y - u.y)
+    let share = std.f32.min(1.0, 9.0 * STEP / std.f32.max(far, 0.001))
+    let nx = u.x + (x - u.x) * share
+    let ny = u.y + (y - u.y) * share
+    if g.stands_on(cell_at(nx, ny)) {
+        g.units[p].x = nx
+        g.units[p].y = ny
+    }
+    g.units[p].route = .None
+    g.units[p].goal_x = g.units[p].x
+    g.units[p].goal_y = g.units[p].y
+}
+
+// ---- Krampus ----
+
+priv fn Game.leap(mut g: Game, i: u64) -> bool {
+    let z = g.zombies[i]
+    g.foes.bell -= STEP
+    if g.foes.bell <= 0.0 { g.ring_bell(z.x, z.y) }
+    if z.act == .Leaping {
+        g.fly(i)
+        return true
+    }
+    if z.clock > 0.0 { return false }
+    g.zombies[i].clock = 0.3
+    let .Some((x, y)) = g.landing(z) else { return false }
+    g.zombies[i].act = .Leaping
+    g.zombies[i].mood = .Walking
+    g.zombies[i].clock = LEAP_TIME
+    g.zombies[i].to_x = x
+    g.zombies[i].to_y = y
+    g.zombies[i].heading = std.f32.atan2(y - z.y, x - z.x)
+    true
+}
+
+/// The first free spot behind the wall in front of him.
+priv fn Game.landing(g: Game, z: Zombie) -> Option<(f32, f32)> {
+    let (x, y) = field_unit(HQ_MID - z.x, HQ_MID - z.y)
+    let crossed = false
+    for k in 1..(LEAP_FAR * 2.0).to_u64() {
+        let far = k.to_f32() * 0.5
+        let c = cell_at(z.x + x * far, z.y + y * far)
+        if g.wall_on(c) {
+            if far > LEAP_RUN && !crossed { return .None }
+            crossed = true
+        } else if crossed && g.stands_on(c) {
+            return .Some((z.x + x * far, z.y + y * far))
+        }
+    }
+    .None
+}
+
+priv fn Game.fly(mut g: Game, i: u64) {
+    let z = g.zombies[i]
+    if z.clock <= 0.0 {
+        let (x, y) = g.open_spot(z.to_x, z.to_y)
+        g.zombies[i].x = x
+        g.zombies[i].y = y
+        g.zombies[i].act = .Nothing
+        g.zombies[i].clock = LEAP_EVERY
+        g.hurt_people(x, y, SLAM_REACH, SLAM_PEOPLE)
+        g.hurt_houses(x, y, SLAM_REACH, SLAM_HOUSES)
+        g.effects.push(Effect { kind: .Dust, x, y, size: SLAM_REACH, life: 0.9 })
+        g.shake = std.f32.max(g.shake, 0.7)
+        cue_once(mut g, .Boom)
+        return
+    }
+    // The clock has already run on by this step.
+    let share = STEP / (z.clock + STEP)
+    g.zombies[i].dx = (z.to_x - z.x) * share
+    g.zombies[i].dy = (z.to_y - z.y) * share
+    g.zombies[i].x = z.x + g.zombies[i].dx
+    g.zombies[i].y = z.y + g.zombies[i].dy
+}
+
+/// How high he is in his leap, in cells.
+pub fn Zombie.lift(z: Zombie) -> f32 {
+    if z.act != .Leaping { return 0.0 }
+    let k = std.f32.clamp(z.clock / LEAP_TIME, 0.0, 1.0)
+    4.0 * k * (1.0 - k) * 3.5
+}
+
+priv fn Game.ring_bell(mut g: Game, x: f32, y: f32) {
+    g.foes.bell = BELL_EVERY
+    for _ in 0..BELL_RUNNERS { g.arrivals.push(Arrival { at: 0.0, breed: .Runner, side: g.side }) }
+    g.effects.push(Effect { kind: .Pulse, x, y, size: 6.0, life: 0.8 })
+    cue_once(mut g, .Sleigh)
+}
+
+// ---- The dead team ----
+
+/// Runs the team's head along its line, once a step.
+pub fn Game.step_team(mut g: Game) {
+    if g.foes.here >> Breed.index(.Reindeer) & 1 == 0 { return }
+    if g.foes.team.wait > 0.0 {
+        g.foes.team.wait -= STEP
+        if g.foes.team.wait <= 0.0 { cue_once(mut g, .Charge) }
+        return
+    }
+    let t = g.foes.team
+    let pace = Breed.body(.Reindeer).speed * STEP * g.foes.pace
+    let x = t.x + t.dx * pace
+    let y = t.y + t.dy * pace
+    // They may have come in closer to the edge than they'll ever turn, so only an edge ahead of them counts.
+    let out = x < 2.0 && t.dx < 0.0 || y < 2.0 && t.dy < 0.0 || x > MAP_F - 2.0 && t.dx > 0.0 || y > MAP_F - 2.0 && t.dy > 0.0
+    if t.left <= 0.0 || out {
+        g.foes.team.wait = TURN_TIME
+        g.aim_team()
+        return
+    }
+    g.foes.team.x = x
+    g.foes.team.y = y
+    g.foes.team.left = t.left - pace
+}
+
+/// The next line: through any building that isn't a wall, and out on the other side of town.
+priv fn Game.aim_team(mut g: Game) {
+    let marks = [b for b in 0..g.buildings.len() if g.buildings[b].up && !town_is_wall(g.buildings[b].kind)]
+    if marks.is_empty() { return }
+    let b = g.buildings[marks[g.random_below(marks.len())]]
+    let (dx, dy) = field_unit(b.mid_x() - g.foes.team.x, b.mid_y() - g.foes.team.y)
+    g.foes.team.dx = dx
+    g.foes.team.dy = dy
+    g.foes.team.left = std.f32.hypot(b.mid_x() - g.foes.team.x, b.mid_y() - g.foes.team.y) + RUN_PAST
+}
+
+/// One of the eight: keeps its place in line and tramples what's under it. Trees and walls don't stop the dead.
+priv fn Game.gallop(mut g: Game, i: u64) -> bool {
+    let z = g.zombies[i]
+    let t = g.foes.team
+    let row = (z.to_x * 0.5).floor() * ROW_GAP
+    let side = (z.to_x % 2.0 - 0.5) * PAIR_GAP
+    let x = std.f32.clamp(t.x - t.dx * row - t.dy * side, 1.0, MAP_F - 1.0)
+    let y = std.f32.clamp(t.y - t.dy * row + t.dx * side, 1.0, MAP_F - 1.0)
+    let far = std.f32.hypot(x - z.x, y - z.y)
+    let share = std.f32.min(1.0, CATCH_UP * g.foes.pace * STEP / std.f32.max(far, 0.001))
+    g.zombies[i].mood = .Walking
+    g.zombies[i].dx = (x - z.x) * share
+    g.zombies[i].dy = (y - z.y) * share
+    g.zombies[i].x = z.x + g.zombies[i].dx
+    g.zombies[i].y = z.y + g.zombies[i].dy
+    let running = t.wait <= 0.0
+    g.zombies[i].act = if running { .Charging } else { .Nothing }
+    if running || far < 0.3 { g.zombies[i].heading = std.f32.atan2(t.dy, t.dx) } else { g.zombies[i].heading = std.f32.atan2(y - z.y, x - z.x) }
+    if !running { return true }
+    g.hurt_people(z.x, z.y, 0.9, TRAMPLE_PEOPLE * STEP)
+    if g.building_at(z.x, z.y) is .Some(b) {
+        g.damage_building(b, TRAMPLE_HOUSES * STEP * (if g.buildings[b].kind == .Hq { TRAMPLE_HQ } else { 1.0 }))
+    }
+    true
+}
+
+// ---- The Snow Colossus ----
+
+/// Harm to somebody in ice. Only fire and blasts do much.
+pub fn Game.crack(mut g: Game, i: u64, damage: f32, harm: Harm) {
+    let share = match harm {
+        .Fire | .Blast => 1.0f32,
+        .Frost => 0.0,
+        _ => CHIP,
+    }
+    g.zombies[i].ice -= damage * share
+    if g.zombies[i].ice > 0.0 { return }
+    g.zombies[i].ice = 0.0
+    g.effects.push(Effect { kind: .Collapse, x: g.zombies[i].x, y: g.zombies[i].y, size: 2.5, life: 1.2 })
+    g.news.push("The ice is off the Snow Colossus.")
+    cue_once(mut g, .Collapse)
+}
+
+priv fn Game.frost_guns(mut g: Game, i: u64) -> bool {
+    let z = g.zombies[i]
+    if z.clock > 0.0 { return false }
+    let guns = [b for b in 0..g.buildings.len()
+        if g.buildings[b].up && g.buildings[b].kind.plan().range > 0.0 && g.buildings[b].away(z.x, z.y) <= COLOSSUS_REACH]
+    if guns.is_empty() { return false }
+    g.zombies[i].clock = FROST_EVERY
+    for b in guns { g.buildings[b].frost = GUN_FROST }
+    g.effects.push(Effect { kind: .Freeze, x: z.x, y: z.y, size: COLOSSUS_REACH, life: 0.8 })
+    cue_once(mut g, .Frost)
+    false
+}
+
+/// A gun under frost never gets loaded.
+pub fn Game.thaw_guns(mut g: Game) {
+    for b in mut g.buildings {
+        if b.frost <= 0.0 { continue }
+        b.frost -= STEP
+        b.clock = std.f32.max(b.clock, 0.2)
+    }
+}
+
+// ---- The Choir Queen ----
+
+priv fn Game.sing(mut g: Game, i: u64) -> bool {
+    let z = g.zombies[i]
+    g.foes.queen_x = z.x
+    g.foes.queen_y = z.y
+    if z.clock > 0.0 { return false }
+    g.zombies[i].clock = SONG_EVERY
+    for o in mut g.zombies {
+        if o.hp <= 0.0 || o.breed.is_boss() || o.mood == .Asleep { continue }
+        o.hp = std.f32.min(o.full, o.hp + o.full * SONG_HEALS)
+        o.rage = std.f32.max(o.rage, SONG_EVERY * 1.3)
+    }
+    g.effects.push(Effect { kind: .Pulse, x: z.x, y: z.y, size: 9.0, life: 0.9 })
+    cue_once(mut g, .Shriek)
+    false
+}
+
+/// How much slower than usual she walks: she stays behind once the town is near.
+pub fn Game.queens_pace(g: Game, z: Zombie) -> f32 {
+    if g.hunt.cost.is_empty() || g.hunt.cost[cell_at(z.x, z.y)] > QUEEN_NEAR { 1.0 } else { QUEEN_CREEPS }
+}
+
+/// A riot Santa beside the Choir Queen: keeps his place in the ring and his shield outward.
+pub fn Game.guard(mut g: Game, i: u64) -> bool {
+    let z = g.zombies[i]
+    if z.act != .Guarding { return false }
+    if g.foes.here >> Breed.index(.ChoirQueen) & 1 == 0 {
+        g.zombies[i].act = .Nothing
+        return false
+    }
+    let dx = g.foes.queen_x + z.to_x.cos() * GUARD_RING - z.x
+    let dy = g.foes.queen_y + z.to_x.sin() * GUARD_RING - z.y
+    let (x, y) = field_unit(dx, dy)
+    let pace = std.f32.min(g.pace_of(z) * 1.6, std.f32.hypot(dx, dy))
+    g.zombies[i].mood = .Walking
+    g.shift(i, x * pace, y * pace, z.breed.body().radius)
+    g.zombies[i].heading = angle_between(0.0, z.to_x)
+    if g.prey(z.x, z.y, 1.2) is .Some(p) { g.bite_person(p, z.breed.body().bite * STEP) }
+    true
+}

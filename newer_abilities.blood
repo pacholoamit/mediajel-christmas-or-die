@@ -1,0 +1,85 @@
+/// The abilities of heroes 8 to 10 and of the legends.
+namespace mediajel_christmas
+
+const PAY_NOW: f32 = 60.0
+const PAY_GUARD: f32 = 15.0
+const PAY_BETTER: f32 = 40.0
+const OVERTIME: f32 = 10.0
+const AUDIT_REACH: f32 = 20.0
+const AUDIT_TIME: f32 = 6.0
+const CRAWL_COUNT: u64 = 40
+const CRAWL_STUN: f32 = 3.0
+const TAKEOVER_TIME: f32 = 5.0
+/// Far enough for the whole map.
+const EVERYWHERE: f32 = 200.0
+/// A hostile takeover: how wide each fight at the walls is, and how many there are at most.
+const FIGHT_REACH: f32 = 3.0
+const MOST_FIGHTS: u64 = 12
+const FROST_REACH: f32 = 14.0
+const FROST_STUN: f32 = 3.0
+const FROST_COLD: f32 = 8.0
+const SOLDIERS: u64 = 8
+const SOLDIER_TIME: f32 = 40.0
+const RIDE_DROPS: u64 = 10
+const DRAG_REACH: f32 = 10.0
+const DRAG_TIME: f32 = 1.2
+
+pub fn Game.newer_ability(mut g: Game, player: u64, hero: Hero, u: Unit, x: f32, y: f32) {
+    let ranks = g.skill_of(hero)
+    match hero {
+        .Jesuscita => g.pay_out(player, u, ranks),
+        .Lauren => g.audit(u, AUDIT_TIME + 2.0 * ranks),
+        .Ali => g.take_over(u, TAKEOVER_TIME + 2.0 * ranks),
+        .JackFrost => {
+            g.freeze(u.x, u.y, FROST_REACH, FROST_STUN + ranks, FROST_COLD)
+            g.effects.push(Effect { kind: .Freeze, x: u.x, y: u.y, size: FROST_REACH, life: 0.9 })
+        }
+        .Nutcracker => g.call_backup(u.x, u.y, player, SOLDIERS + 2 * ranks.to_u64(), SOLDIER_TIME),
+        .SaintNick => g.send_sleigh(x, y, RIDE_DROPS + 4 * ranks.to_u64()),
+        .Krampus => {
+            g.start_patch(.Pull, u.x, u.y, DRAG_REACH + 2.0 * ranks, DRAG_TIME)
+            g.boosts.fuses.push(Fuse { x: u.x, y: u.y, left: DRAG_TIME, player, power: 1.0 + 0.3 * ranks })
+        }
+        _ => {}
+    }
+}
+
+priv fn Game.pay_out(mut g: Game, player: u64, u: Unit, ranks: f32) {
+    let guards = g.units.count({ p => p.role == .Guard })
+    let pay = PAY_NOW + PAY_BETTER * ranks + PAY_GUARD * guards.to_f32()
+    g.gain(pay)
+    g.effects.push(Effect { kind: .Cash, x: u.x, y: u.y, size: 1.5, life: 1.2 })
+    g.cues.push(.Cash)
+    g.news.push("Payday: $$${whole(pay)}.")
+    if g.has_combo(.Overtime) { g.boosts.overtime = OVERTIME }
+    if g.has_combo(.OpenEnrollment) && guards < MAX_GUARDS {
+        for spot in spots_near(g, u.x, u.y, 1, true) { g.add_unit(.Guard, spot.0, spot.1, player) }
+    }
+}
+
+priv fn Game.audit(mut g: Game, u: Unit, time: f32) {
+    g.freeze(u.x, u.y, AUDIT_REACH, 0.0, time)
+    g.start_patch(.Light, u.x, u.y, AUDIT_REACH, time)
+    if g.has_combo(.DeepCrawl) {
+        for i in g.nearest_of(u, herd_near(g, u.x, u.y, AUDIT_REACH), CRAWL_COUNT) { g.zombies[i].stun = std.f32.max(g.zombies[i].stun, CRAWL_STUN) }
+    }
+    if g.has_combo(.TopResult) { g.boosts.page = PAGE_TIME }
+}
+
+priv fn Game.take_over(mut g: Game, u: Unit, time: f32) {
+    g.boosts.patches.push(Patch { deed: .Shield, x: u.x, y: u.y, reach: EVERYWHERE, left: time })
+    g.effects.push(Effect { kind: .Pulse, x: HQ_MID, y: HQ_MID, size: 14.0, life: 0.9 })
+    if g.has_combo(.Roadblock) { g.boosts.roadblock = time }
+    if g.has_combo(.HostileTakeover) { g.start_fights() }
+}
+
+/// Fights among those who are biting at something, not too close to each other.
+priv fn Game.start_fights(mut g: Game) {
+    let spots: Vec<(f32, f32)> = []
+    for z in g.zombies {
+        if spots.len() == MOST_FIGHTS { break }
+        if z.mood != .Biting || z.hp <= 0.0 || spots.any({ s => std.f32.hypot(s.0 - z.x, s.1 - z.y) < FIGHT_REACH * 1.6 }) { continue }
+        spots.push((z.x, z.y))
+    }
+    for s in spots { g.start_patch(.Brawl, s.0, s.1, FIGHT_REACH, BRAWL_TIME) }
+}

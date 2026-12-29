@@ -1,0 +1,482 @@
+/// The swarm: how thousands of zombies find town, crowd, bite, freeze, wake and fall.
+namespace mediajel_christmas
+
+/// How far a zombie notices people, and how far the town or a person wakes a sleeper.
+priv const SCENT: f32 = 5.0
+priv const WAKE: f32 = 9.0
+/// The space zombies leave each other, as a share of their two radii together.
+priv const ELBOW_ROOM: f32 = 0.95
+/// At most this many neighbours count, however tight the crowd.
+priv const CROWD_CAP: u64 = 28
+/// How far the crowd can shove one zombie in a step.
+priv const SHOVE: f32 = 0.1
+priv const CORPSE_CAP: u64 = 1500
+priv const CORPSE_LIFE: f32 = 45.0
+
+@derive(Copy)
+priv enum Meal { Nothing, House(u64), Person(u64) }
+
+/// Where a zombie wants to go, as a unit vector, and what it has its teeth in.
+@derive(Copy)
+priv struct Intent {
+    x: f32 = 0.0
+    y: f32 = 0.0
+    meal: Meal = .Nothing
+}
+
+/// What the whole swarm needs to know about the town, gathered once a step.
+priv struct Alarm {
+    /// One bit for each 4 x 4 cells of the map: is a person within `SCENT` of it?
+    near: [u64; 16] = [0; 16]
+    /// The box around all buildings, `WAKE` wider on each side.
+    x0: f32 = MAP_F
+    y0: f32 = MAP_F
+    x1: f32 = 0.0
+    y1: f32 = 0.0
+}
+
+// ---- Who is where ----
+
+/// Sorts the zombies by cell, counting first. Reuses its lists, so it asks for no memory once they have grown.
+pub fn Game.sort_herd(mut g: Game) {
+    let n = g.zombies.len()
+    if g.herd_at.len() != CELLS + 1 { g.herd_at = Vec.filled(CELLS + 1, 0) }
+    for at in mut g.herd_at { at = 0 }
+    g.herd.clear()
+    g.herd.reserve(n)
+    for _ in 0..n { g.herd.push(0) }
+    for z in g.zombies { g.herd_at[cell_at(z.x, z.y)] += 1 }
+    let sum: u32 = 0
+    for at in mut g.herd_at {
+        sum += at
+        at = sum
+    }
+    for k in 0..n {
+        let i = n - 1 - k
+        let c = cell_at(g.zombies[i].x, g.zombies[i].y)
+        g.herd_at[c] -= 1
+        g.herd[g.herd_at[c].to_u64()] = i.to_u32()
+    }
+}
+
+/// The living zombie nearest to a point, no closer than `min` and no farther than `max`.
+pub fn Game.nearest_zombie(g: Game, x: f32, y: f32, min: f32, max: f32) -> Option<u64> {
+    if g.herd_at.is_empty() || !on_map(x, y) { return .None }
+    let best = max
+    let found: Option<u64> = .None
+    let row = y.to_u64()
+    // Rows by distance: the point's own, then one above and one below, and so on.
+    for ring in 0..MAP {
+        if ring.to_f32() > best + 1.0 { break }
+        for side in 0..2 {
+            if side == 1 && ring == 0 || side == 0 && ring > row || side == 1 && row + ring >= MAP { continue }
+            let cy = if side == 0 { row - ring } else { row + ring }
+            let from = g.herd_at[cell_at(x - best, cy.to_f32())].to_u64()
+            let to = g.herd_at[cell_at(x + best, cy.to_f32()) + 1].to_u64()
+            for k in from..to {
+                let i = g.herd[k].to_u64()
+                if i >= g.zombies.len() || g.zombies[i].hp <= 0.0 || g.zombies[i].act == .Under { continue }
+                let far = std.f32.hypot(g.zombies[i].x - x, g.zombies[i].y - y)
+                if far < min || far > best { continue }
+                best = far
+                found = .Some(i)
+            }
+        }
+    }
+    found
+}
+
+/// Brings one zombie onto the map, beside the spot if something stands on it.
+pub fn Game.add_zombie(mut g: Game, breed: Breed, x: f32, y: f32, mood: Mood) {
+    let (px, py) = g.open_spot(x, y)
+    let luck = g.random()
+    let heading = if mood == .Asleep { g.random() * std.f32.TAU - std.f32.PI } else { std.f32.atan2(64.0 - py, 64.0 - px) }
+    let full = breed.body().health * g.foes.health * (if breed.is_boss() { g.foes.rank } else { 1.0 })
+    let ice = if breed == .Colossus { full * ICE } else { 0.0 }
+    g.zombies.push(Zombie { breed, x: px, y: py, hp: full, full, heading, mood, luck, ice })
+}
+
+// ---- A step of the swarm ----
+
+pub fn Game.step_horde(mut g: Game) {
+    for lure in mut g.lures { lure.left -= STEP }
+    g.lures.retain { lure => lure.left > 0.0 }
+    let alarm = g.alarm()
+    g.thaw_guns()
+    g.step_team()
+    let here: u64 = 0
+    // A bunkhouse that falls adds zombies meanwhile. They start with the next step.
+    for i in 0..g.zombies.len() {
+        let z = g.zombies[i]
+        if z.hp <= 0.0 { continue }
+        g.zombies[i].dx = 0.0
+        g.zombies[i].dy = 0.0
+        g.zombies[i].hurt = std.f32.max(0.0, z.hurt - STEP)
+        g.zombies[i].cold = std.f32.max(0.0, z.cold - STEP)
+        g.zombies[i].stun = std.f32.max(0.0, z.stun - STEP)
+        g.zombies[i].rage = std.f32.max(0.0, z.rage - STEP)
+        if z.breed.is_boss() { here |= 1u64 << z.breed.index() }
+        if z.stun > 0.0 { continue }
+        if z.mood == .Asleep {
+            g.doze(i, alarm)
+        } else if !z.breed.has_trick() || !g.trick(i) {
+            g.prowl(i, alarm)
+        }
+    }
+    g.foes.here = here
+}
+
+priv fn Game.alarm(g: Game) -> Alarm {
+    let alarm = Alarm {}
+    for u in g.units {
+        if u.out || u.hp <= 0.0 { continue }
+        let left = cell_at(u.x - SCENT, u.y - SCENT)
+        let right = cell_at(u.x + SCENT, u.y + SCENT)
+        for by in left / MAP / 4..=right / MAP / 4 {
+            for bx in left % MAP / 4..=right % MAP / 4 { alarm.near[by / 2] |= 1u64 << (by % 2 * 32 + bx) }
+        }
+    }
+    for b in g.buildings {
+        if !b.up { continue }
+        let size = b.kind.plan().size.to_f32()
+        alarm.x0 = std.f32.min(alarm.x0, b.x.to_f32() - WAKE)
+        alarm.y0 = std.f32.min(alarm.y0, b.y.to_f32() - WAKE)
+        alarm.x1 = std.f32.max(alarm.x1, b.x.to_f32() + size + WAKE)
+        alarm.y1 = std.f32.max(alarm.y1, b.y.to_f32() + size + WAKE)
+    }
+    alarm
+}
+
+priv fn Alarm.smells_people(a: Alarm, c: u64) -> bool {
+    let by = c / MAP / 4
+    a.near[by / 2] >> (by % 2 * 32 + c % MAP / 4) & 1 == 1
+}
+
+priv fn Game.doze(mut g: Game, i: u64, alarm: Alarm) {
+    let z = g.zombies[i]
+    // The clock of the rules, never the one for pictures: every machine must turn them the same way.
+    g.zombies[i].heading += (g.ticks.to_f32() * STEP * 0.8 + z.luck * std.f32.TAU).cos() * 0.25 * STEP
+    let town_near = z.x > alarm.x0 && z.x < alarm.x1 && z.y > alarm.y0 && z.y < alarm.y1 && g.building_within(z.x, z.y, WAKE)
+    if town_near || g.prey(z.x, z.y, WAKE).is_some() || g.lure_for(z.x, z.y).is_some() { g.zombies[i].mood = .Walking }
+}
+
+priv fn Game.building_within(g: Game, x: f32, y: f32, reach: f32) -> bool {
+    for b in g.buildings { if b.up && b.away(x, y) < reach { return true } }
+    false
+}
+
+/// The nearest person who can be bitten.
+pub fn Game.prey(g: Game, x: f32, y: f32, reach: f32) -> Option<u64> {
+    let best = reach * reach
+    let found: Option<u64> = .None
+    for p in 0..g.units.len() {
+        let dx = g.units[p].x - x
+        let dy = g.units[p].y - y
+        if dx * dx + dy * dy >= best || g.units[p].out || g.units[p].hp <= 0.0 { continue }
+        best = dx * dx + dy * dy
+        found = .Some(p)
+    }
+    found
+}
+
+priv fn Game.lure_for(g: Game, x: f32, y: f32) -> Option<u64> {
+    for k in 0..g.lures.len() {
+        let lure = g.lures[k]
+        if std.f32.hypot(lure.x - x, lure.y - y) < lure.reach { return .Some(k) }
+    }
+    .None
+}
+
+/// A waking zombie's step: pick a direction, bite or walk, and make room for the others.
+priv fn Game.prowl(mut g: Game, i: u64, alarm: Alarm) {
+    let z = g.zombies[i]
+    let body = z.breed.body()
+    let aim = g.aim(z, body.radius, alarm)
+    let (push_x, push_y, jam) = g.elbows(i, z, body.radius, aim)
+    let pace = g.pace_of(z) * (1.0 - jam)
+    match aim.meal {
+        .Nothing => {
+            g.zombies[i].mood = .Walking
+            g.shift(i, aim.x * pace + push_x, aim.y * pace + push_y, body.radius)
+        }
+        .House(b) => {
+            g.zombies[i].mood = .Biting
+            g.shift(i, push_x, push_y, body.radius)
+            g.gnaw_house(b)
+            g.damage_building(b, body.bite * STEP)
+            g.shock(b, i)
+        }
+        .Person(p) => {
+            g.zombies[i].mood = .Biting
+            g.shift(i, push_x, push_y, body.radius)
+            g.bite_person(p, body.bite * STEP)
+        }
+    }
+    g.zombies[i].heading = turned(z.heading, aim)
+}
+
+/// How far it walks in a step, with nobody in its way.
+pub fn Game.pace_of(g: Game, z: Zombie) -> f32 {
+    let speed = z.breed.body().speed * (0.85 + 0.3 * z.luck) * g.foes.pace * STEP
+    if z.cold > 0.0 { speed *= 0.5 }
+    if z.breed == .Runner { speed *= g.with(.Mart, 0.9) }
+    if z.rage > 0.0 { speed *= HURRY }
+    if z.breed == .ChoirQueen { speed *= g.queens_pace(z) }
+    if z.breed.is_boss() { speed *= stride_of(z) }
+    speed
+}
+
+pub fn Game.bite_person(mut g: Game, p: u64, damage: f32) {
+    g.gnaw_person(p)
+    g.units[p].hp -= damage
+    if g.units[p].hurt > 0.0 { return }
+    g.units[p].hurt = 0.3
+    g.cues.push(.Bite)
+}
+
+/// The heading one step later, turned part of the way towards the aim.
+priv fn turned(heading: f32, aim: Intent) -> f32 {
+    if aim.x == 0.0 && aim.y == 0.0 { return heading }
+    let change = std.f32.atan2(aim.y, aim.x) - heading
+    if change > std.f32.PI { change -= std.f32.TAU }
+    if change < -std.f32.PI { change += std.f32.TAU }
+    let next = heading + std.f32.clamp(change * 0.3, -0.25, 0.25)
+    if next > std.f32.PI { next - std.f32.TAU } else if next < -std.f32.PI { next + std.f32.TAU } else { next }
+}
+
+/// A lure comes first, then people close by, then the way into town. The Butcher has eyes for gun nests only.
+priv fn Game.aim(g: Game, z: Zombie, radius: f32, alarm: Alarm) -> Intent {
+    if z.breed == .Butcher && g.nest_for(z) is .Some(to) { return g.straight(z, to.0, to.1, radius) }
+    if g.lure_for(z.x, z.y) is .Some(k) {
+        let dx = g.lures[k].x - z.x
+        let dy = g.lures[k].y - z.y
+        if dx * dx + dy * dy < 0.5 { return Intent {} }
+        return g.straight(z, dx, dy, radius)
+    }
+    if alarm.smells_people(cell_at(z.x, z.y)) && g.prey(z.x, z.y, SCENT) is .Some(p) {
+        let dx = g.units[p].x - z.x
+        let dy = g.units[p].y - z.y
+        let reach = radius + 0.6
+        if dx * dx + dy * dy < reach * reach {
+            let (x, y) = field_unit(dx, dy)
+            return Intent { x, y, meal: .Person(p) }
+        }
+        let aim = g.straight(z, dx, dy, radius)
+        if !g.ground[cell_at(z.x + aim.x, z.y + aim.y)].blocks() { return aim }
+    }
+    g.into_town(z, radius)
+}
+
+/// Straight at something, through any building in between.
+priv fn Game.straight(g: Game, z: Zombie, dx: f32, dy: f32, radius: f32) -> Intent {
+    let (x, y) = field_unit(dx, dy)
+    let site = g.sites[cell_at(z.x + x * (radius + 0.25), z.y + y * (radius + 0.25))]
+    Intent { x, y, meal: if site > 0 { .House(site.to_u64() - 1) } else { .Nothing } }
+}
+
+priv fn Game.into_town(g: Game, z: Zombie, radius: f32) -> Intent {
+    if g.hunt.turn.is_empty() { return Intent {} }
+    let home = cell_at(z.x, z.y)
+    let (x, y) = g.hunt.way(z.x, z.y)
+    if g.house_in_the_way(z, x, y, home, radius) is .Some(b) { return Intent { x, y, meal: .House(b) } }
+    if g.ground[cell_at(z.x + x * 0.5, z.y + y * 0.5)].blocks() {
+        let (sx, sy) = g.hunt.slope(home % MAP, home / MAP)
+        return Intent { x: sx, y: sy }
+    }
+    // Each keeps a little to one side of the way, so that a crowd spreads out.
+    let lean = (z.luck - 0.5) * 0.4
+    Intent { x: x - y * lean, y: y + x * lean }
+}
+
+/// The building the way leads through, once it's in reach. Walls that the way only passes by don't count.
+priv fn Game.house_in_the_way(g: Game, z: Zombie, x: f32, y: f32, home: u64, radius: f32) -> Option<u64> {
+    if g.sites[home] > 0 { return .Some(g.sites[home].to_u64() - 1) }
+    let turn = g.hunt.turn[home]
+    if turn >= 8 { return .None }
+    let reach = radius + 0.25
+    let next = field_next(home, turn)
+    if g.sites[next] > 0 {
+        let left = (next % MAP).to_f32()
+        let top = (next / MAP).to_f32()
+        let dx = z.x - std.f32.clamp(z.x, left, left + 1.0)
+        let dy = z.y - std.f32.clamp(z.y, top, top + 1.0)
+        if dx * dx + dy * dy < reach * reach { return .Some(g.sites[next].to_u64() - 1) }
+    }
+    // The big ones reach over a whole cell.
+    let ahead = cell_at(z.x + x * reach, z.y + y * reach)
+    if g.sites[ahead] > 0 && g.hunt.cost[ahead] < g.hunt.cost[home] { return .Some(g.sites[ahead].to_u64() - 1) }
+    .None
+}
+
+/// How the neighbours shove this zombie, and how jammed it is towards its aim, from 0 to 1.
+///
+/// Only those who go first shove. So whoever is first of all walks as if alone, then the next one does, and no jam
+/// lasts, however narrow the pass.
+pub fn Game.elbows(g: Game, i: u64, z: Zombie, radius: f32, aim: Intent) -> (f32, f32, f32) {
+    if g.herd_at.is_empty() { return (0.0, 0.0, 0.0) }
+    let x: f32 = 0.0
+    let y: f32 = 0.0
+    let jam: f32 = 0.0
+    let looked: u64 = 0
+    let first = cell_at(z.x - radius - 0.35, z.y - radius - 0.35)
+    let last = cell_at(z.x + radius + 0.35, z.y + radius + 0.35)
+    for cy in first / MAP..=last / MAP {
+        for k in g.herd_at[cell(first % MAP, cy)]..g.herd_at[cell(last % MAP, cy) + 1] {
+            let j = g.herd[k.to_u64()].to_u64()
+            if j == i { continue }
+            looked += 1
+            if looked > CROWD_CAP { break }
+            let dx = z.x - g.zombies[j].x
+            let dy = z.y - g.zombies[j].y
+            let other = g.zombies[j].breed.body().radius
+            let room = (radius + other) * ELBOW_ROOM
+            let square = dx * dx + dy * dy
+            // The awake push past sleepers, or a pass with one in it would stay shut for good.
+            if square >= room * room || g.zombies[j].hp <= 0.0 || g.zombies[j].mood == .Asleep { continue }
+            if g.zombies[j].act == .Under || g.zombies[j].act == .Leaping { continue }
+            if g.goes_first(i, j) { continue }
+            let far = square.sqrt()
+            // Two on the very same spot leave in different directions.
+            let angle = i.to_f32() * 2.4
+            let (nx, ny) = if far > 0.001 { (dx / far, dy / far) } else { (angle.cos(), angle.sin()) }
+            let give = 0.7 * (room - far) * other * other / (radius * radius + other * other)
+            x += nx * give
+            y += ny * give
+            if nx * aim.x + ny * aim.y < -0.5 { jam = std.f32.max(jam, 4.0 * (room - far) / room) }
+        }
+    }
+    let force = (x * x + y * y).sqrt()
+    let most = if force > SHOVE { SHOVE / force } else { 1.0 }
+    (x * most, y * most, std.f32.min(jam, 1.0))
+}
+
+/// Of two zombies in each other's way, whether `a` goes first: a boss, then the one nearer to town, or else the lower index.
+/// One always does.
+priv fn Game.goes_first(g: Game, a: u64, b: u64) -> bool {
+    let boss = g.zombies[a].breed.is_boss()
+    if boss != g.zombies[b].breed.is_boss() { return boss }
+    if g.hunt.cost.is_empty() { return a < b }
+    let cost_a = g.hunt.cost[cell_at(g.zombies[a].x, g.zombies[a].y)]
+    let cost_b = g.hunt.cost[cell_at(g.zombies[b].x, g.zombies[b].y)]
+    cost_a < cost_b || cost_a == cost_b && a < b
+}
+
+/// Moves along one axis at a time, so that what's in the way is slid along and never entered.
+pub fn Game.shift(mut g: Game, i: u64, dx: f32, dy: f32, radius: f32) {
+    let was_x = g.zombies[i].x
+    let was_y = g.zombies[i].y
+    let home = cell_at(was_x, was_y)
+    let margin = std.f32.min(radius, 0.3)
+    let x = was_x + dx
+    if !g.lets_in(x + std.f32.copysign(margin, dx), was_y, home) { x = was_x }
+    let y = was_y + dy
+    if !g.lets_in(x, y + std.f32.copysign(margin, dy), home) { y = was_y }
+    g.zombies[i].x = x
+    g.zombies[i].y = y
+    g.zombies[i].dx = x - was_x
+    g.zombies[i].dy = y - was_y
+}
+
+priv fn Game.lets_in(g: Game, x: f32, y: f32, home: u64) -> bool {
+    if !on_map(x, y) { return false }
+    let c = cell_at(x, y)
+    c == home || g.stands_on(c)
+}
+
+// ---- Harm ----
+
+/// Takes health and wakes. The dead stay in the list until `bury`. Nothing reaches a Tunneler under the ground, and the
+/// Colossus loses its ice first.
+pub fn Game.wound(mut g: Game, i: u64, damage: f32, harm: Harm = .Plain) {
+    if i >= g.zombies.len() || g.zombies[i].act == .Under { return }
+    let stood = g.zombies[i].hp > 0.0
+    let taken = damage * g.marked(i)
+    if g.zombies[i].ice > 0.0 { g.crack(i, taken, harm) } else { g.zombies[i].hp -= taken }
+    if stood && g.zombies[i].hp <= 0.0 { g.credit(i) }
+    g.zombies[i].hurt = 0.12
+    if g.zombies[i].mood == .Asleep { g.zombies[i].mood = .Walking }
+}
+
+/// A bullet fired from (x, y). Riot Santa's shield stops most of it, unless it comes from the side.
+pub fn Game.shoot(mut g: Game, i: u64, damage: f32, x: f32, y: f32) {
+    if i >= g.zombies.len() { return }
+    let z = g.zombies[i]
+    let shielded = z.breed == .RiotSanta && {
+        let (dx, dy) = field_unit(x - z.x, y - z.y)
+        dx * z.heading.cos() + dy * z.heading.sin() > 0.5
+    }
+    g.wound(i, if shielded { damage * 0.3 } else { damage }, .Bullet)
+}
+
+/// Damage times radius squared of a gift bomb, which shakes the screen as hard as anything may.
+const GIFT_BOMB_FORCE: f32 = 4147.0
+
+/// Full damage out to 60% of the radius, falling to half at the edge.
+pub fn Game.blast(mut g: Game, x: f32, y: f32, radius: f32, damage: f32) {
+    for i in 0..g.zombies.len() {
+        let far = std.f32.hypot(g.zombies[i].x - x, g.zombies[i].y - y) / radius
+        if far > 1.0 || g.zombies[i].hp <= 0.0 { continue }
+        g.wound(i, damage * (1.0 - 1.25 * std.f32.max(0.0, far - 0.6)), .Blast)
+    }
+    // A body that's blown to pieces stays down, whatever a Grave Elf wants.
+    g.corpses.retain { c => std.f32.hypot(c.x - x, c.y - y) > radius }
+    g.stains.push(Stain { x, y, size: radius * 0.8, kind: 1.0 })
+    g.effects.push(Effect { kind: .Boom, x, y, size: radius, life: 0.6 + radius * 0.08 })
+    g.noise(x, y, 6.0 + radius * 3.0)
+    // Mortars fire all night, so only the big ones may rattle the screen.
+    let force = damage * radius * radius / GIFT_BOMB_FORCE
+    g.shake = std.f32.max(g.shake, std.f32.min(1.0, std.f32.pow(force, 1.5)))
+}
+
+/// Stops everything within the radius for `stun` seconds and slows it for `cold` seconds.
+pub fn Game.freeze(mut g: Game, x: f32, y: f32, radius: f32, stun: f32, cold: f32) {
+    for z in mut g.zombies {
+        if std.f32.hypot(z.x - x, z.y - y) > radius { continue }
+        z.stun = std.f32.max(z.stun, stun)
+        z.cold = std.f32.max(z.cold, cold)
+    }
+}
+
+/// Wakes the sleepers within the radius.
+pub fn Game.noise(mut g: Game, x: f32, y: f32, radius: f32) {
+    for z in mut g.zombies {
+        if z.mood == .Asleep && std.f32.hypot(z.x - x, z.y - y) <= radius { z.mood = .Walking }
+    }
+}
+
+/// Clears away the dead and lets the bodies on the snow age. The herd stays right for whoever asks before the next step.
+pub fn Game.bury(mut g: Game) {
+    for c in mut g.corpses { c.age += STEP }
+    g.burst_bloaters()
+    let before = g.zombies.len()
+    let groans: u64 = 0
+    let i: u64 = 0
+    while i < g.zombies.len() {
+        let z = g.zombies[i]
+        if z.hp > 0.0 {
+            i += 1
+            continue
+        }
+        g.lay_down(z)
+        if z.breed.is_boss() { g.fell_boss(z) }
+        if groans < 2 { g.cues.push(.Groan) }
+        groans += 1
+        let end = g.zombies.len() - 1
+        g.zombies.swap(i, end)
+        g.zombies.truncate(end)
+    }
+    let gone: u64 = if g.corpses.len() > CORPSE_CAP { g.corpses.len() - CORPSE_CAP } else { 0 }
+    while gone < g.corpses.len() && g.corpses[gone].age > CORPSE_LIFE { gone += 1 }
+    if gone > 0 { g.corpses.drop_front(gone) }
+    if g.zombies.len() < before { g.sort_herd() }
+}
+
+priv fn Game.lay_down(mut g: Game, z: Zombie) {
+    let big = z.breed.body().radius > 0.55
+    let size = if big { 1.0 + 0.3 * g.random() } else { 0.5 + 0.45 * g.random() }
+    g.corpses.push(Corpse { breed: z.breed, x: z.x, y: z.y, heading: z.heading, luck: z.luck })
+    g.stains.push(Stain { x: z.x, y: z.y, size, kind: 0.0 })
+    g.effects.push(Effect { kind: .Gore, x: z.x, y: z.y, z: 0.5, size, life: 0.6 })
+    g.killed += 1
+    g.earn(z)
+}

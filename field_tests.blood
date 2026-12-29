@@ -1,0 +1,233 @@
+namespace mediajel_christmas
+
+/// Open snow without a building or a zombie on it.
+priv fn swarm_plain() -> Game {
+    let g = Game { screen: .Playing, seed: 11 }
+    for _ in 0..CELLS {
+        g.ground.push(.Snow)
+        g.sites.push(0)
+    }
+    g
+}
+
+/// Puts a building down without asking for money or room.
+priv fn swarm_put(mut g: Game, kind: Kind, x: u64, y: u64) -> u64 {
+    let i = g.buildings.len()
+    let plan = kind.plan()
+    g.buildings.push(Building { kind, x, y, hp: plan.health })
+    for cy in y..y + plan.size {
+        for cx in x..x + plan.size { g.sites[cell(cx, cy)] = (i + 1).to_u16() }
+    }
+    g.stale = true
+    i
+}
+
+/// A square of walls from corner to corner, with one cell left open when `gap` lies on it.
+priv fn swarm_ring(mut g: Game, from: u64, to: u64, gap: u64) {
+    for i in from..=to {
+        for c in [cell(i, from), cell(i, to), cell(from, i), cell(to, i)] {
+            if c != gap && g.sites[c] == 0 { let _ = swarm_put(mut g, .Wall, c % MAP, c / MAP) }
+        }
+    }
+}
+
+priv fn swarm_town() -> Game {
+    let g = swarm_plain()
+    let _ = swarm_put(mut g, .Hq, 62, 62)
+    g
+}
+
+priv const NO_GAP: u64 = 99999
+
+/// The cell that `turn` points to: 0 is east, then clockwise.
+priv fn field_step(c: u64, turn: u8) -> u64 {
+    match turn {
+        0 => c + 1,
+        1 => c + 1 + MAP,
+        2 => c + MAP,
+        3 => c + MAP - 1,
+        4 => c - 1,
+        5 => c - 1 - MAP,
+        6 => c - MAP,
+        _ => c + 1 - MAP,
+    }
+}
+
+/// Every cell from `c` to the goal. Ends early where there's no way, or after a whole map of steps.
+priv fn field_walk(f: Field, c: u64) -> Vec<u64> {
+    let path: Vec<u64> = [c]
+    let at = c
+    while f.turn[at] < 8 && path.len() < CELLS {
+        at = field_step(at, f.turn[at])
+        path.push(at)
+    }
+    path
+}
+
+priv fn field_walls_crossed(g: Game, path: Vec<u64>) -> u64 {
+    let n: u64 = 0
+    for c in path {
+        if g.sites[c] > 0 && g.buildings[g.sites[c].to_u64() - 1].kind == .Wall { n += 1 }
+    }
+    n
+}
+
+test "the swarm's way ends at a building" {
+    let g = swarm_town()
+    g.refresh_hunt()
+    for start in [cell(0, 0), cell(127, 40), cell(64, 127), cell(3, 90)] {
+        let path = field_walk(g.hunt, start)
+        let last = path[path.len() - 1]
+        assert g.hunt.turn[last] == 8
+        assert g.sites[last] == 1
+    }
+}
+
+test "standing on a goal there's nowhere to go" {
+    let g = swarm_town()
+    g.refresh_hunt()
+    assert g.hunt.way(64.0, 64.0) == (0.0, 0.0)
+}
+
+test "with no building left there is no way" {
+    let g = swarm_plain()
+    g.refresh_hunt()
+    assert g.hunt.way(20.0, 20.0) == (0.0, 0.0)
+    assert g.hunt.turn[cell(20, 20)] == 255
+}
+
+test "a crowd on open snow walks almost straight, not in eight lines" {
+    let g = swarm_town()
+    g.refresh_hunt()
+    for i in 0..90 {
+        let angle = i.to_f32() * std.f32.TAU / 90.0
+        let x = 64.0 + 45.0 * angle.cos()
+        let y = 64.0 + 45.0 * angle.sin()
+        let (dx, dy) = g.hunt.way(x, y)
+        assert (dx * dx + dy * dy - 1.0).abs() < 0.001
+        // The cosine of 15 degrees.
+        assert -(dx * angle.cos() + dy * angle.sin()) > 0.966
+    }
+}
+
+test "blocked ground is walked around, never through or across its corners" {
+    let g = swarm_town()
+    for y in 20..108 { g.ground[cell(40, y)] = .Rock }
+    for i in 0..30 { g.ground[cell(80 + i, 40 + i)] = .Pine }
+    g.refresh_hunt()
+    for start in [cell(10, 64), cell(110, 50), cell(30, 30), cell(100, 45), cell(90, 60)] {
+        let path = field_walk(g.hunt, start)
+        assert g.hunt.turn[path[path.len() - 1]] == 8
+        for i in 1..path.len() {
+            assert !g.ground[path[i]].blocks()
+            let beside = cell(path[i] % MAP, path[i - 1] / MAP)
+            let below = cell(path[i - 1] % MAP, path[i] / MAP)
+            assert !g.ground[beside].blocks() && !g.ground[below].blocks()
+        }
+    }
+}
+
+test "a walled-in pocket of rock has no way out" {
+    let g = swarm_town()
+    for i in 19..=21 {
+        for j in 19..=21 { g.ground[cell(i, j)] = .Rock }
+    }
+    g.ground[cell(20, 20)] = .Snow
+    g.refresh_hunt()
+    assert g.hunt.turn[cell(20, 20)] == 255
+    assert g.hunt.way(20.5, 20.5) == (0.0, 0.0)
+}
+
+test "a gap in the wall draws the swarm in from the far side" {
+    let g = swarm_town()
+    swarm_ring(mut g, 58, 69, cell(58, 63))
+    g.refresh_hunt()
+    let path = field_walk(g.hunt, cell(90, 60))
+    assert field_walls_crossed(g, path) == 0
+    assert path.contains(cell(58, 63))
+}
+
+test "a closed wall is crossed once, at the shortest place" {
+    let g = swarm_town()
+    swarm_ring(mut g, 58, 69, NO_GAP)
+    g.refresh_hunt()
+    let path = field_walk(g.hunt, cell(100, 64))
+    assert field_walls_crossed(g, path) == 1
+    assert path.contains(cell(69, 64))
+}
+
+test "a gap that's too far away is not worth the walk" {
+    let g = swarm_town()
+    swarm_ring(mut g, 44, 84, cell(44, 64))
+    g.refresh_hunt()
+    assert field_walls_crossed(g, field_walk(g.hunt, cell(100, 64))) == 1
+}
+
+test "the field is made at once, then at most twice a second" {
+    let g = swarm_town()
+    g.refresh_hunt()
+    assert !g.stale
+    let far = g.hunt.cost[cell(20, 20)]
+    let _ = swarm_put(mut g, .Bunkhouse, 24, 24)
+    let made: u64 = 0
+    for _ in 0..60 {
+        g.stale = true
+        g.refresh_hunt()
+        if !g.stale { made += 1 }
+    }
+    assert made >= 3 && made <= 5
+    assert g.hunt.cost[cell(20, 20)] < far
+}
+
+test "a field that's up to date is left alone" {
+    let g = swarm_town()
+    g.refresh_hunt()
+    g.hunt.cost[0] = 5.0
+    for _ in 0..90 { g.refresh_hunt() }
+    assert g.hunt.cost[0] == 5.0
+}
+
+test "people walk through gates and not through walls" {
+    let g = swarm_town()
+    swarm_ring(mut g, 58, 69, cell(69, 60))
+    let _ = swarm_put(mut g, .Gate, 69, 60)
+    let route = g.route_to(60.5, 60.5)
+    let path = field_walk(route, cell(100, 64))
+    assert path[path.len() - 1] == cell(60, 60)
+    assert path.contains(cell(69, 60))
+    assert field_walls_crossed(g, path) == 0
+}
+
+test "people can't get into a closed ring" {
+    let g = swarm_town()
+    swarm_ring(mut g, 58, 69, NO_GAP)
+    assert g.route_to(60.5, 60.5).turn[cell(100, 64)] == 255
+}
+
+test "a route to a blocked spot ends right beside it" {
+    let g = swarm_town()
+    for x in 30..33 {
+        for y in 30..33 { g.ground[cell(x, y)] = .Rock }
+    }
+    let spots: Vec<(f32, f32)> = [(31.5, 30.5), (64.0, 62.2)]
+    for spot in spots {
+        let route = g.route_to(spot.0, spot.1)
+        let path = field_walk(route, cell(90, 20))
+        let last = path[path.len() - 1]
+        assert route.turn[last] == 8
+        assert g.sites[last] == 0 && !g.ground[last].blocks()
+        let dx = (last % MAP).to_f32() + 0.5 - spot.0
+        let dy = (last / MAP).to_f32() + 0.5 - spot.1
+        assert dx * dx + dy * dy < 4.0
+    }
+}
+
+test "roads are quicker than ice" {
+    let g = swarm_town()
+    for y in 0..60 {
+        g.ground[cell(63, y)] = .Road
+        g.ground[cell(64, y)] = .Ice
+    }
+    g.refresh_hunt()
+    assert g.hunt.cost[cell(63, 10)] < g.hunt.cost[cell(64, 10)]
+}

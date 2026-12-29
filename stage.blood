@@ -1,0 +1,271 @@
+/// Everything the page holds on to between two frames: the game, how it looks and what's to be heard.
+namespace mediajel_christmas
+
+/// Seconds before the same cue may sound again.
+const CUE_GAP: f32 = 0.07
+const MOST_NEWS: u64 = 30
+const MOST_HEARD: u64 = 64
+
+pub struct Stage {
+    pub game: Game
+    pub view: View
+    pub band: Band = Band {}
+    pub tones: Vec<Tone> = []
+    pub cues: Vec<Cue> = []
+    /// When each cue last sounded.
+    pub heard: Vec<f32> = []
+    /// Cues the page plays by itself, one bit each.
+    pub own: u64 = 0
+    pub stains: Vec<Stain> = []
+    /// Where something could be heard: kind of effect, x, y and size, four numbers each. Heroes, bosses and skills in a list
+    /// of their own, so that a big fight never fills it up before them.
+    heard_first: Vec<f32> = []
+    heard_at: Vec<f32> = []
+    pub hit_x: f32 = 64.0
+    pub hit_y: f32 = 64.0
+    pub hit_at: f32 = -999.0
+}
+
+pub fn Stage.new(seed: u64) -> Stage {
+    let s = Stage { game: Game.new(seed), view: View.new() }
+    for _ in 0..CUE_COUNT { s.heard.push(-9.0) }
+    s
+}
+
+pub fn Stage.show_title(mut s: Stage) {
+    s.game.show_off()
+    s.settle()
+}
+
+/// Starts a game that's the same wherever it has the same seed and players. `me` is whoever sits in front of this page.
+pub fn Stage.start(mut s: Stage, seed: u64, move players: Vec<Player>, me: u64, difficulty: u64 = 1) {
+    s.game.seed = seed
+    s.game.start(move players, difficulty)
+    s.view.me = me
+    s.settle()
+}
+
+priv fn Stage.settle(mut s: Stage) {
+    s.view.forget()
+    s.stains.clear()
+    s.heard_first.clear()
+    s.heard_at.clear()
+    s.game.stains.clear()
+    s.hit_at = -999.0
+}
+
+/// One step of the game. Pictures and sounds may come at any pace: they never move it.
+pub fn Stage.tick(mut s: Stage) {
+    s.game.tick()
+    s.collect()
+    // Every effect is one step old exactly once.
+    for e in s.game.effects {
+        if !e.quiet && (e.age - STEP).abs() <= STEP * 0.5 { note(mut s.heard_at, (e.kind.number(), e.x, e.y, e.size)) }
+    }
+    for c in s.game.calls { if comes_first(c.0.to_u64()) { note(mut s.heard_first, c) } else { note(mut s.heard_at, c) } }
+    s.game.calls.clear()
+}
+
+priv fn note(mut list: Vec<f32>, heard: (f32, f32, f32, f32)) {
+    if list.len() >= MOST_HEARD * 4 { return }
+    for n in [heard.0, heard.1, heard.2, heard.3] { list.push(n) }
+}
+
+/// What could be heard since the last time: heroes, bosses and skills, then the rest as far as there's room.
+pub fn Stage.take_heard(mut s: Stage) -> Vec<f32> {
+    let heard = std.mem.take(mut s.heard_first)
+    for n in s.heard_at { if heard.len() < MOST_HEARD * 4 { heard.push(n) } }
+    s.heard_at.clear()
+    heard
+}
+
+priv fn Fx.number(k: Fx) -> f32 {
+    match k {
+        .Muzzle => 0.0,
+        .Boom => 1.0,
+        .Zap => 2.0,
+        .Frost => 3.0,
+        .Gore => 4.0,
+        .Dust => 5.0,
+        .Mend => 6.0,
+        .Rally => 7.0,
+        .Freeze => 8.0,
+        .Pulse => 9.0,
+        .Flare => 10.0,
+        .Cash => 11.0,
+        .Collapse => 12.0,
+        .Sleigh => 13.0,
+        // 14 is a bite. These two never speak for themselves.
+        .Beam => 15.0,
+        .Flame => 16.0,
+    }
+}
+
+/// One picture's worth of time for whatever isn't the game: the scene behind the title, music and tracks in the snow.
+pub fn Stage.frame(mut s: Stage, seconds: f32) {
+    if s.game.screen == .Title { s.game.advance(seconds) } else { s.game.wall += seconds }
+    s.view.tread(s.game, seconds)
+    s.collect()
+    s.play_band(seconds)
+}
+
+/// Takes over what the rules leave behind for eyes and ears. The lists stay short even when nobody fetches them.
+priv fn Stage.collect(mut s: Stage) {
+    s.listen()
+    for mark in s.game.stains { s.stains.push(mark) }
+    s.game.stains.clear()
+    if s.stains.len() > 4000 { s.stains.clear() }
+    if s.game.news.len() > MOST_NEWS { s.game.news.drop_front(s.game.news.len() - MOST_NEWS) }
+    s.watch_town()
+}
+
+priv fn Stage.listen(mut s: Stage) {
+    for cue in s.game.cues {
+        let i = cue.index()
+        if s.game.wall - s.heard[i] < CUE_GAP && s.game.wall >= s.heard[i] { continue }
+        s.heard[i] = s.game.wall
+        s.cues.push(cue)
+        if (s.own >> i) & 1 == 0 { cue_tones(cue, mut s.tones) }
+    }
+    s.game.cues.clear()
+    if s.cues.len() > 200 { s.cues.clear() }
+}
+
+/// The carol belongs to the title and the calendar. The night has its own noises.
+priv fn Stage.play_band(mut s: Stage, seconds: f32) {
+    let screen = s.game.screen
+    if seconds > 0.0 && (screen == .Title || screen == .Leveling) { s.band.play(seconds, 76.0, mut s.tones) }
+}
+
+/// Remembers where the town was bitten last.
+priv fn Stage.watch_town(mut s: Stage) {
+    if s.game.wall - s.hit_at < 1.0 && s.game.wall >= s.hit_at { return }
+    for b in s.game.buildings {
+        if b.up && b.quiet < 0.2 && b.age > 0.5 {
+            s.hit_x = b.mid_x()
+            s.hit_y = b.mid_y()
+            s.hit_at = s.game.wall
+            return
+        }
+    }
+}
+
+/// How dark it is, 0 to 1, with a slow dusk and a slow dawn.
+pub fn Game.darkness(g: Game) -> f32 {
+    if g.screen == .Title { return 1.0 }
+    let dusk = std.f32.clamp((g.time - DUSK + 8.0) / 14.0, 0.0, 1.0)
+    let dawn = std.f32.clamp((g.time - DAY_LEN + DAYBREAK) / DAYBREAK, 0.0, 1.0)
+    let left_over = if g.day == 0 { 0.0 } else { std.f32.clamp(0.35 - g.time / 20.0, 0.0, 1.0) }
+    std.f32.max(dusk * (1.0 - dawn * 0.65), left_over)
+}
+
+pub fn Stage.stats(s: Stage) -> Vec<f32> {
+    let g = s.game
+    let everywhere = g.night(g.day + 1).sides() == 4
+    let guards = g.units.count({ u => u.role == .Guard })
+    let selected = g.units.count({ u => s.view.picked.contains(u.id) && !u.out })
+    let sleigh_full = if g.day >= 2 { strike_rest(g, .SleighRun) } else { -1.0 }
+    let out: Vec<f32> = [
+        g.screen.number(), g.day.to_f32(), g.time, if everywhere { 4.0 } else { g.side.number() }, g.tonight.to_f32(),
+        g.left_tonight().to_f32(), g.cash, g.income() * 60.0, g.ammo, g.ammo_store(),
+        g.crew(), g.beds(), g.draw(), g.supply(), living(g).to_f32(),
+        g.killed.to_f32(), g.bomb_rest, strike_rest(g, .GiftBomb), g.sleigh_rest, sleigh_full,
+        g.rally, g.bounty, g.hq_share(), g.output(), guards.to_f32(),
+        selected.to_f32(), s.inspected(), g.lost_people.to_f32(), g.built.to_f32(),
+    ]
+    // Three places that are no longer used, so that the others keep theirs.
+    for _ in 0..3u64 { out.push(-1.0) }
+    for n in [g.darkness(), g.shake, s.hit_x, s.hit_y, g.wall - s.hit_at] { out.push(n) }
+    for n in [g.level.to_f32(), g.xp, g.next_level()] { out.push(n) }
+    for i in 0..3u64 { out.push(s.my_option(false, i)) }
+    out.push(if g.screen == .Leveling { g.choice_left } else { -1.0 })
+    for _ in 0..3u64 { out.push(0.0) }
+    out.push(g.score().to_f32())
+    for i in 0..3u64 { out.push(s.my_option(true, i)) }
+    out.push(g.owed.to_f32())
+    out.push(if !g.is_night() { -1.0 } else if g.foes.dawn == .Away { g.until_day().to_f32() } else { 0.0 })
+    out
+}
+
+/// The number of one of the cards I may pick from, for the town or for my hero.
+priv fn Stage.my_option(s: Stage, own: bool, i: u64) -> f32 {
+    if s.view.me >= s.game.players.len() { return -1.0 }
+    let row = [c for c in s.game.players[s.view.me].options if c.is_own() == own]
+    if i < row.len() { row[i].number().to_f32() } else { -1.0 }
+}
+
+/// How the game stands or ended: screen, day, score, zombies stopped, steps played, HQ's share of health.
+pub fn result_numbers(g: Game) -> [f32; 6] {
+    [g.screen.number(), g.nights_held().to_f32(), g.score().to_f32(), g.killed.to_f32(), g.ticks.to_f32(), g.hq_share()]
+}
+
+priv fn living(g: Game) -> u64 {
+    let n: u64 = 0
+    for z in g.zombies { if z.hp > 0.0 { n += 1 } }
+    n
+}
+
+priv fn Stage.inspected(s: Stage) -> f32 {
+    let .Some(i) = s.view.inspect else { return -1.0 }
+    if i < s.game.buildings.len() && s.game.buildings[i].up { i.to_f32() } else { -1.0 }
+}
+
+pub fn Screen.number(s: Screen) -> f32 {
+    match s {
+        .Title => 0.0,
+        .Playing => 1.0,
+        .Lost => 4.0,
+        .Leveling => 5.0,
+    }
+}
+
+pub fn Side.number(s: Side) -> f32 {
+    match s {
+        .North => 0.0,
+        .East => 1.0,
+        .South => 2.0,
+        .West => 3.0,
+    }
+}
+
+/// Twelve numbers for each player: hero, share of health, rest, full rest, knocked out, here, has picked, -1 (no longer
+/// used), where their hero is, and the rank of their weapon with the most full ranks.
+pub fn player_numbers(g: Game) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for i in 0..g.players.len() {
+        let p = g.players[i]
+        let .Some(k) = g.lead_of(i) else { continue }
+        let u = g.units[k]
+        for n in [p.hero.index().to_f32(), std.f32.max(u.hp, 0.0) / u.full, u.rest, g.ability_rest(i), flag(u.out), flag(p.here),
+            flag(g.has_picked(i)), -1.0, u.x, u.y, g.times_taken(.Weapon, i).to_f32(), g.most(.Weapon).to_f32()] { out.push(n) }
+    }
+    out
+}
+
+priv fn flag(on: bool) -> f32 { if on { 1.0 } else { 0.0 } }
+
+// ---- Selecting ----
+
+/// Selects my people in a box and answers how many are selected now.
+pub fn Stage.select_box(mut s: Stage, x0: f32, y0: f32, x1: f32, y1: f32, add: bool) -> u64 {
+    s.view.inspect = .None
+    let before: Vec<u32> = if add { s.view.picked.clone() } else { [] }
+    s.view.picked.clear()
+    for u in s.game.units {
+        let inside = u.x >= std.f32.min(x0, x1) && u.x <= std.f32.max(x0, x1) && u.y >= std.f32.min(y0, y1) && u.y <= std.f32.max(y0, y1)
+        if u.owner == s.view.me && !u.out && !is_mate(u) && (inside || before.contains(u.id)) { s.view.picked.push(u.id) }
+    }
+    s.view.picked.len()
+}
+
+/// Selects my hero alone.
+pub fn Stage.select_hero(mut s: Stage) {
+    s.view.inspect = .None
+    let .Some(i) = s.game.lead_of(s.view.me) else { return }
+    if !s.game.units[i].out { s.view.picked = [s.game.units[i].id] }
+}
+
+/// A click on the ground: picks one of my people, or else a building to look at.
+pub fn Stage.inspect(mut s: Stage, x: f32, y: f32) {
+    if s.select_box(x - 0.8, y - 0.8, x + 0.8, y + 0.8, false) == 0 { s.view.inspect = s.game.building_at(x, y) }
+}

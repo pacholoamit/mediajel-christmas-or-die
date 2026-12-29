@@ -1,0 +1,278 @@
+namespace mediajel_christmas
+
+/// A tough zombie that isn't as wide as Krampus, standing still.
+priv fn tough(mut g: Game, x: f32, y: f32) -> u64 {
+    g.add_zombie(.Shambler, x, y, .Biting)
+    let i = g.zombies.len() - 1
+    g.zombies[i].hp = 1000000.0
+    i
+}
+
+test "fifteen can be chosen: eleven from the office and four legends, whose weapon is at its best from the start" {
+    assert HERO_COUNT == 15
+    for i in 0..HERO_COUNT {
+        assert hero_at(i).index() == i && hero_at(i).is_legend() == (i > 10)
+        let g = first_day(hero_at(i), [])
+        assert g.has_last_form(0) == (i > 10)
+        assert hero_line(hero_at(i)).split("\t")[6] == (if i > 10 { "1" } else { "0" })
+    }
+    let g = first_day(.JackFrost, [])
+    let before = g.weapon_power(g.units[0])
+    g.learn(.Weapon)
+    assert g.weapon_power(g.units[0]) > before && g.weapon_power(g.units[0]) < before + 0.2
+}
+
+test "legends are strong, but not beyond one and a half times the strongest of the others" {
+    let most: f32 = 0.0
+    let least: f32 = 999999.0
+    for i in 0..11u64 {
+        let harm = crowd_harm(hero_at(i), 5)
+        most = std.f32.max(most, harm)
+        least = std.f32.min(least, harm)
+    }
+    for i in 11..15u64 {
+        let harm = crowd_harm(hero_at(i), 5)
+        assert harm > least * 1.3 && harm < most * 1.5
+    }
+}
+
+// ---- Weapons ----
+
+test "jesuscita's shotgun hits wide and close, and at full rank throws back whatever it hits" {
+    for (ranks, thrown) in [(0u64, false), (5, true)] {
+        let g = armed(.Jesuscita, ranks)
+        let ahead = tough(mut g, 43.0, 40.0)
+        let aside = tough(mut g, 43.0, 41.4)
+        let behind = tough(mut g, 36.5, 40.0)
+        let far = tough(mut g, 48.0, 40.0)
+        people_play(mut g, 0.5)
+        assert guns_harm(g, ahead) > 0.0 && guns_harm(g, aside) > 0.0
+        assert guns_harm(g, behind) == 0.0 && guns_harm(g, far) == 0.0
+        assert (g.zombies[ahead].x > 43.2) == thrown
+    }
+}
+
+test "lauren's beam burns and slows a line, and at full rank there are two" {
+    for (ranks, two) in [(0u64, false), (5, true)] {
+        let g = armed(.Lauren, ranks)
+        let near = tough(mut g, 43.0, 40.0)
+        let behind = tough(mut g, 45.0, 40.0)
+        let other = tough(mut g, 40.0, 44.5)
+        people_play(mut g, 1.0)
+        assert guns_harm(g, near) > 20.0 && guns_harm(g, behind) > 20.0
+        assert g.zombies[near].cold > 0.0
+        assert (guns_harm(g, other) > 0.0) == two
+    }
+}
+
+test "ali's flamethrower sets a short cone on fire, and at full rank the ground too" {
+    for (ranks, burns) in [(0u64, false), (5, true)] {
+        let g = armed(.Ali, ranks)
+        let near = tough(mut g, 42.5, 40.0)
+        let aside = tough(mut g, 42.5, 40.8)
+        let far = tough(mut g, 48.0, 40.0)
+        people_play(mut g, 1.0)
+        assert g.zombies[near].fire > 0.0 && g.zombies[aside].fire > 0.0 && guns_harm(g, far) == 0.0
+        g.units[0].clock = 999.0
+        g.zombies.clear()
+        let late = tough(mut g, 42.5, 40.0)
+        people_play(mut g, 0.5)
+        assert (g.zombies[late].fire > 0.0) == burns
+    }
+}
+
+test "fire counts for whoever lit it, and only cortney's jumps" {
+    let g = armed(.Ali, 5)
+    g.players.push(Player { hero: .Cortney })
+    for _ in 0..5u64 { g.learn(.Weapon, 1) }
+    let near = tough(mut g, 42.5, 40.0)
+    let beside = tough(mut g, 42.5, 47.0)
+    let neighbour = tough(mut g, 42.5, 48.0)
+    g.by(.Hero, 0)
+    g.ignite(beside, 4.0, 1.0)
+    people_play(mut g, 2.0)
+    assert g.zombies[neighbour].fire == 0.0 && g.zombies[near].fire > 0.0
+    g.zombies[beside].hp = 0.01
+    people_play(mut g, 0.1)
+    assert g.players[0].tally.kills == 1 && kills_by(g, .Fire) == 1
+}
+
+test "legends: shards slow, a cannon hits a bunch, a minigun is quick, and chains reach all around" {
+    let frost = armed(.JackFrost, 5)
+    let i = tough(mut frost, 44.0, 40.0)
+    people_play(mut frost, 0.5)
+    assert guns_harm(frost, i) > 0.0 && frost.zombies[i].cold > 0.0
+    let cannon = armed(.Nutcracker, 5)
+    for k in 0..5u64 { let _ = tough(mut cannon, 47.0 + 0.4 * k.to_f32(), 40.0) }
+    people_play(mut cannon, 2.0)
+    assert hurt_ones(cannon).count({ h => h }) == 5
+    let nick = armed(.SaintNick, 5)
+    let j = tough(mut nick, 44.0, 40.0)
+    let before = nick.report.shots
+    people_play(mut nick, 1.0)
+    assert guns_harm(nick, j) > 0.0 && nick.report.shots - before > 10
+    let chains = armed(.Krampus, 5)
+    for (x, y) in [(42.0f32, 40.0f32), (38.0, 40.0), (40.0, 42.0), (40.0, 38.0)] { let _ = tough(mut chains, x, y) }
+    people_play(mut chains, 0.6)
+    assert hurt_ones(chains) == [true, true, true, true]
+}
+
+// ---- Always on ----
+
+test "what the new ones always do" {
+    let plain = first_day(.Jake, [])
+    assert close_to(first_day(.Jesuscita, []).guard_price() / plain.guard_price(), 0.75)
+    assert close_to(first_day(.Ali, []).buildings[0].hp / plain.buildings[0].hp, 1.3)
+    assert close_to(first_day(.Nutcracker, []).full_health(.Wall) / plain.full_health(.Wall), 1.25)
+    assert close_to(strike_rest(first_day(.SaintNick, []), .GiftBomb) / strike_rest(plain, .GiftBomb), 0.75)
+    assert close_to(first_day(.Krampus, []).units[0].full / plain.units[0].full, 1.6)
+}
+
+test "lauren: floodlights reach farther" {
+    for (hero, lit) in [(Hero.Jake, false), (.Lauren, true)] {
+        let g = company(hero, [])
+        let nest = g.raise(.GunNest, 40, 44)
+        let _ = g.raise(.Floodlight, 50, 44)
+        g.time = DUSK + 1.0
+        assert (g.reach(g.buildings[nest]) > Kind.plan(.GunNest).range + 0.1) == lit
+    }
+}
+
+// ---- Abilities ----
+
+test "payday: money now, and more for every guard" {
+    let g = quiet_company(.Jesuscita, [])
+    let before = g.cash
+    use_ability(mut g)
+    let alone = g.cash - before
+    for _ in 0..3u64 { g.add_unit(.Guard, 50.0, 50.0) }
+    g.units[0].rest = 0.0
+    before = g.cash
+    use_ability(mut g)
+    assert alone >= 50.0 && g.cash - before >= alone + 30.0
+}
+
+test "site audit: slows everything within twenty cells, and lights it up for the guns" {
+    let g = quiet_company(.Lauren, [])
+    let near = tough(mut g, 58.0, 40.0)
+    let far = tough(mut g, 62.0, 40.0)
+    let nest = g.raise(.GunNest, 45, 40)
+    g.time = DUSK + 1.0
+    let before = g.reach(g.buildings[nest])
+    use_ability(mut g)
+    assert g.zombies[near].cold == 6.0 && g.zombies[far].cold == 0.0
+    assert g.reach(g.buildings[nest]) > before
+    hold_out(mut g, 6.1)
+    assert g.reach(g.buildings[nest]) == before
+}
+
+test "takeover: no building can be hurt for five seconds, wherever it is" {
+    let g = quiet_company(.Ali, [])
+    let far = g.raise(.Wall, 100, 100)
+    use_ability(mut g)
+    let full = g.buildings[far].hp
+    g.damage_building(far, 10.0)
+    assert g.buildings[far].hp == full
+    hold_out(mut g, 5.1)
+    g.damage_building(far, 10.0)
+    assert g.buildings[far].hp == full - 10.0
+}
+
+test "what legends can do" {
+    let frost = quiet_company(.JackFrost, [])
+    let i = tough(mut frost, 50.0, 40.0)
+    use_ability(mut frost)
+    assert frost.zombies[i].stun >= 3.0
+    let nut = quiet_company(.Nutcracker, [])
+    use_ability(mut nut)
+    assert backups(nut) == 8
+    let nick = quiet_company(.SaintNick, [])
+    nick.sleigh_rest = 50.0
+    use_ability(mut nick)
+    assert nick.shots.count({ s => s.kind == .GiftBomb }) >= 10 && nick.sleigh_rest == 50.0
+    let krampus = quiet_company(.Krampus, [])
+    krampus.add_zombie(.Shambler, 48.0, 40.0, .Walking)
+    krampus.zombies[0].hp = 100000.0
+    use_ability(mut krampus)
+    hold_out(mut krampus, 1.0)
+    assert krampus.zombies[0].x < 44.0 && krampus.zombies[0].hp == 100000.0
+    hold_out(mut krampus, 1.0)
+    assert krampus.zombies[0].hp < 100000.0
+}
+
+test "a better ability is better for the new ones, too" {
+    for i in 8..15u64 {
+        let g = quiet_company(hero_at(i), [])
+        g.learn(.Ability)
+        use_ability(mut g)
+        assert hero_at(i).better() != ""
+    }
+}
+
+// ---- Combos ----
+
+test "overtime: guards fire 40% faster for ten seconds after payday" {
+    let harm: Vec<f32> = []
+    for helped in [true, false] {
+        let g = quiet_company(.Jesuscita, if helped { [.Dorothy] } else { [] })
+        use_ability(mut g)
+        g.add_unit(.Guard, 50.0, 50.0)
+        let i = tough(mut g, 53.0, 50.0)
+        hold_out(mut g, 9.0)
+        harm.push(guns_harm(g, i))
+    }
+    assert harm[0] / harm[1] > 1.3 && harm[0] / harm[1] < 1.5
+}
+
+test "open enrollment: a free guard with every payday, as long as there's room for one" {
+    let g = quiet_company(.Jesuscita, [.Cherry, .Kim])
+    use_ability(mut g)
+    let guards = g.units.count({ u => u.role == .Guard })
+    assert guards == 1 && g.units[g.units.len() - 1].left < 0.0
+    for _ in 0..30u64 { g.add_unit(.Guard, 80.0, 80.0) }
+    g.units[0].rest = 0.0
+    let before = g.units.len()
+    use_ability(mut g)
+    assert g.units.len() == before
+}
+
+test "deep crawl: the forty nearest freeze for three seconds" {
+    let g = quiet_company(.Lauren, [.JackyLou])
+    for k in 0..50u64 { let _ = tough(mut g, 41.0 + 0.3 * k.to_f32(), 41.0) }
+    use_ability(mut g)
+    assert g.zombies.count({ z => z.stun >= 3.0 }) == 40 && g.zombies[39].stun > 0.0 && g.zombies[40].stun == 0.0
+}
+
+test "top result: every gun reaches 25% farther for ten seconds" {
+    let g = quiet_company(.Lauren, [.Tim, .Lal])
+    use_ability(mut g)
+    assert g.boosts.page == 10.0
+}
+
+test "roadblock: every gun fires 30% faster while nothing can be hurt" {
+    let (on, off) = both_ways(.Roadblock)
+    assert close_to(on.fire_rate() / off.fire_rate(), 1.3)
+    people_run(mut on, 5.1)
+    assert close_to(on.fire_rate(), off.fire_rate())
+}
+
+test "hostile takeover: the crowd at the walls fights itself" {
+    let g = quiet_company(.Ali, [.Mart, .Benedict])
+    let wall = g.raise(.Wall, 60, 30)
+    let a = tough(mut g, 59.5, 30.5)
+    let b = tough(mut g, 59.5, 31.0)
+    let c = tough(mut g, 80.0, 30.0)
+    let d = tough(mut g, 80.5, 30.0)
+    for i in [c, d] { g.zombies[i].mood = .Walking }
+    use_ability(mut g)
+    hold_out(mut g, 1.0)
+    assert guns_harm(g, a) > 10.0 && guns_harm(g, b) > 10.0 && guns_harm(g, c) == 0.0
+    assert g.buildings[wall].up
+}
+
+test "asking for the words of somebody who doesn't exist gives nothing, and doesn't stop the game" {
+    let s = Stage.new(1)
+    assert s.text(3, HERO_COUNT - 1).starts_with("Krampus\t")
+    assert s.text(3, HERO_COUNT) == ""
+    assert s.text(3, 4000000000) == ""
+}

@@ -1,0 +1,188 @@
+/// What contractors can do now and then: twenty-one skills, one for each.
+namespace mediajel_christmas
+
+/// What the page calls the sound of a skill.
+const HEARD_SKILL: u64 = 60
+const RELOAD_TIME: f32 = 6.0
+const NOTICE_TIME: f32 = 8.0
+const SCALING_TIME: f32 = 30.0
+const BID_SHOTS: u64 = 12
+const BID_REACH: f32 = 14.0
+const BID_DAMAGE: f32 = 120.0
+const PUSH_REACH: f32 = 8.0
+const PUSH_TIME: f32 = 0.4
+const CALL_TIME: f32 = 45.0
+const SEGMENT_REACH: f32 = 6.0
+const SEGMENT_TIME: f32 = 8.0
+const REBUILD_REACH: f32 = 12.0
+const PRIME_TIME: f32 = 15.0
+const MINE_COUNT: u64 = 5
+const PLAN_BLASTS: u64 = 6
+const PLAN_START: f32 = 3.0
+const PLAN_GAP: f32 = 2.6
+const PULL_REACH: f32 = 9.0
+const PULL_TIME: f32 = 1.4
+const CRAWL_REACH: f32 = 12.0
+const CRAWL_TIME: f32 = 7.0
+const IDEA_REACH: f32 = 18.0
+const IDEA_TIME: f32 = 6.0
+const DEADLINE: f32 = 20.0
+const TRACE_REACH: f32 = 10.0
+const TRACE_DAMAGE: f32 = 110.0
+const TRACE_LINKS: u64 = 12
+const TEST_DAMAGE: f32 = 260.0
+const BRAWL_REACH: f32 = 5.0
+const BRAWL_TIME: f32 = 5.0
+const CHANNELS_TIME: f32 = 6.0
+const PAGE_TIME: f32 = 10.0
+
+pub fn Mate.rest(m: Mate) -> f32 {
+    match m {
+        .Kim => 120.0,
+        .Pacholo | .JohnJoseph | .Robert | .Nerisa | .Dorothy | .Mart => 90.0,
+        .Royce | .Verdel | .Tim | .JC | .Russell => 60.0,
+        _ => 75.0,
+    }
+}
+
+/// Skills that need a spot on the ground. The others happen around the hero, or everywhere.
+pub fn Mate.aims(m: Mate) -> bool {
+    m == .Kai || m == .Tim || m == .Benedict || m == .Ramzel || m == .Cleo || m == .Russell || m == .Mart
+}
+
+/// How wide the circle under the pointer is.
+pub fn Mate.width(m: Mate) -> f32 {
+    2.0 * match m {
+        .Kai => SEGMENT_REACH,
+        .Ramzel => PULL_REACH,
+        .Mart => BRAWL_REACH,
+        .Tim => 2.7,
+        _ => 1.0,
+    }
+}
+
+/// Seconds between two uses of a contractor's skill.
+pub fn Game.skill_rest(g: Game, player: u64, m: Mate) -> f32 { m.rest() / g.crew_chief(player) }
+
+/// Uses the skill of one of this player's contractors, given by number.
+pub fn Game.use_skill(mut g: Game, player: u64, which: u64, x: f32, y: f32) -> Option<Refusal> {
+    if g.screen != .Playing { return .Some(.NotPlaying) }
+    if which >= MATE_COUNT { return .Some(.NobodyThere) }
+    let m = mate_at(which)
+    let .Some(i) = g.mate_of(player, m) else { return .Some(.NobodyThere) }
+    if g.units[i].out { return .Some(.NobodyThere) }
+    if g.units[i].rest > 0.0 { return .Some(.NotReady) }
+    if m.aims() && !on_map(x, y) { return .Some(.OffMap) }
+    g.by(.Skill, player)
+    // Whoever turned in the last step isn't sorted in yet.
+    g.sort_herd()
+    if g.do_skill(player, i, m, x, y) is .Some(why) { return .Some(why) }
+    g.units[i].rest = g.skill_rest(player, m)
+    g.cues.push(.Ability)
+    g.call(HEARD_SKILL, g.units[i].x, g.units[i].y)
+    .None
+}
+
+/// What it does. Whatever happens "near" happens around the player's hero.
+priv fn Game.do_skill(mut g: Game, player: u64, i: u64, m: Mate, x: f32, y: f32) -> Option<Refusal> {
+    let .Some(h) = g.lead_of(player) else { return .Some(.NobodyThere) }
+    let hero = g.units[h]
+    match m {
+        .Pacholo => g.send_drones(player),
+        .Sean => g.boosts.reload = RELOAD_TIME,
+        .Cherry => g.boosts.notice = NOTICE_TIME,
+        .JohnJoseph => if !g.ship_sentries(hero.x, hero.y, 2, SCALING_TIME) { return .Some(.Blocked) },
+        .Royce => if !g.shoot_nearest(g.units[i], BID_SHOTS, BID_REACH, BID_DAMAGE) { return .Some(.NobodyThere) },
+        .Verdel => g.start_patch(.Push, hero.x, hero.y, PUSH_REACH, PUSH_TIME),
+        .Kim => g.call_backup(hero.x, hero.y, player, 2, CALL_TIME),
+        .Kai => {
+            g.show_ring(.Pulse, x, y, SEGMENT_REACH)
+            for k in herd_near(g, x, y, SEGMENT_REACH) { g.zombies[k].mark = SEGMENT_TIME }
+        }
+        .Robert => g.rebuild_walls(hero.x, hero.y),
+        .Nerisa => g.hurry_strikes(PRIME_TIME),
+        .Tim => {
+            g.lay_mines(x, y, MINE_COUNT)
+            g.cues.push(.Place)
+        }
+        .Benedict => g.bomb_line(hero, x, y),
+        .Ramzel => g.start_patch(.Pull, x, y, PULL_REACH, PULL_TIME),
+        .JackyLou => {
+            g.freeze(hero.x, hero.y, CRAWL_REACH, 0.0, CRAWL_TIME)
+            g.effects.push(Effect { kind: .Freeze, x: hero.x, y: hero.y, size: CRAWL_REACH, life: 0.9 })
+        }
+        .Cleo => {
+            g.lures.push(Lure { x, y, reach: IDEA_REACH, left: IDEA_TIME })
+            g.effects.push(Effect { kind: .Flare, x, y, size: 2.0, life: IDEA_TIME })
+        }
+        .Dorothy => g.units[h].rest = std.f32.max(0.0, hero.rest - DEADLINE),
+        .JC => {
+            let u = g.units[i]
+            let .Some(first) = g.nearest_zombie(u.x, u.y, 0.0, TRACE_REACH) else { return .Some(.NobodyThere) }
+            let _ = g.zap(u.x, u.y, 0.8, first, TRACE_DAMAGE, TRACE_LINKS)
+        }
+        .Russell => g.shoot_line(g.units[i], x, y, TEST_DAMAGE),
+        .Mart => g.start_patch(.Brawl, x, y, BRAWL_REACH, BRAWL_TIME),
+        .Ramon => g.boosts.channels = CHANNELS_TIME,
+        .Lal => g.boosts.page = PAGE_TIME,
+    }
+    .None
+}
+
+priv fn Game.show_ring(mut g: Game, kind: Fx, x: f32, y: f32, size: f32) { g.effects.push(Effect { kind, x, y, size, life: 0.7 }) }
+
+pub fn Game.start_patch(mut g: Game, deed: Deed, x: f32, y: f32, reach: f32, left: f32) {
+    g.boosts.patches.push(Patch { deed, x, y, reach, left })
+    g.show_ring(.Pulse, x, y, reach)
+}
+
+/// One shot each at the nearest zombies. Answers whether there was anybody.
+priv fn Game.shoot_nearest(mut g: Game, u: Unit, shots: u64, reach: f32, damage: f32) -> bool {
+    let near = g.nearest_of(u, herd_near(g, u.x, u.y, reach), shots)
+    for k in 0..near.len() { g.shoot_at(GunRound { x: u.x, y: u.y, z: 0.7, barrel: 0.45, damage, loud: 9.0 }, near[k], k == 0) }
+    near.len() > 0
+}
+
+/// The nearest few out of some zombies, nearest first.
+pub fn Game.nearest_of(g: Game, u: Unit, some: Vec<u64>, count: u64) -> Vec<u64> {
+    let left = some.clone()
+    let near: Vec<u64> = []
+    while near.len() < count && left.len() > 0 {
+        let best: u64 = 0
+        for k in 1..left.len() { if g.gap_to(u, left[k]) < g.gap_to(u, left[best]) { best = k } }
+        near.push(left[best])
+        left[best] = left[left.len() - 1]
+        left.truncate(left.len() - 1)
+    }
+    near
+}
+
+pub fn Game.gap_to(g: Game, u: Unit, zombie: u64) -> f32 { std.f32.hypot(g.zombies[zombie].x - u.x, g.zombies[zombie].y - u.y) }
+
+priv fn Game.rebuild_walls(mut g: Game, x: f32, y: f32) {
+    g.show_ring(.Mend, x, y, REBUILD_REACH)
+    for i in 0..g.buildings.len() {
+        let b = g.buildings[i]
+        if !b.up || !(b.kind == .Wall || b.kind == .Gate) || std.f32.hypot(b.mid_x() - x, b.mid_y() - y) > REBUILD_REACH { continue }
+        g.buildings[i].hp = g.full_health(b.kind)
+    }
+}
+
+pub fn Game.hurry_strikes(mut g: Game, seconds: f32) {
+    g.bomb_rest = std.f32.max(0.0, g.bomb_rest - seconds)
+    g.sleigh_rest = std.f32.max(0.0, g.sleigh_rest - seconds)
+}
+
+/// Shells one after the other, further and further from somebody towards a spot.
+priv fn Game.bomb_line(mut g: Game, u: Unit, x: f32, y: f32) {
+    let away = std.f32.max(std.f32.hypot(x - u.x, y - u.y), 0.01)
+    for k in 0..PLAN_BLASTS {
+        let far = PLAN_START + PLAN_GAP * k.to_f32()
+        g.launch_shell(HQ_MID, HQ_MID, u.x + (x - u.x) / away * far, u.y + (y - u.y) / away * far, 0.2 * k.to_f32())
+    }
+}
+
+priv fn Game.mate_of(g: Game, player: u64, m: Mate) -> Option<u64> {
+    for i in 0..g.units.len() { if g.units[i].owner == player && g.units[i].role == .Mate(m) { return .Some(i) } }
+    .None
+}

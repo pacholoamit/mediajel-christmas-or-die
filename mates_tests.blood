@@ -1,0 +1,273 @@
+namespace mediajel_christmas
+
+/// One player on open snow, the hero at (40, 40) and the contractors beside them.
+priv fn company(hero: Hero, mates: Vec<Mate>) -> Game {
+    let g = guns_field()
+    g.players = [Player { hero, mates: mates.clone() }]
+    g.add_unit(.Lead(hero), 40.0, 40.0)
+    for k in 0..mates.len() { g.add_unit(.Mate(mates[k]), 39.0, 39.0 + k.to_f32()) }
+    g
+}
+
+/// One player at headquarters, on the first morning.
+priv fn first_day(hero: Hero, mates: Vec<Mate>) -> Game {
+    let g = Game.new(21)
+    g.start([Player { hero, mates: mates.clone() }])
+    g
+}
+
+priv fn skill(mut g: Game, m: Mate, x: f32 = 40.0, y: f32 = 40.0) {
+    g.sort_herd()
+    assert g.use_skill(0, m.index(), x, y) is .None
+}
+
+test "every contractor has a number of their own, and words for the page" {
+    for i in 0..MATE_COUNT {
+        assert mate_at(i).index() == i
+        assert mate_line(i).split("\t").len() == 6
+    }
+    assert mate_line(MATE_COUNT) == ""
+}
+
+test "every combo has a hero and contractors who exist, and words for the page" {
+    for i in 0..COMBO_COUNT { assert combo_line(i).split("\t").len() == 5 }
+    assert combo_line(COMBO_COUNT) == ""
+    assert combo_line(1).split("\t")[2] == "1,19"
+}
+
+test "contractors start beside their hero, each on a spot of their own" {
+    let g = first_day(.Jake, [.Pacholo, .Sean, .Cherry])
+    assert g.units.len() == 4
+    for i in 0..4u64 {
+        assert g.units[i].owner == 0 && !people_shut(g, g.units[i].x, g.units[i].y)
+        for j in 0..i { assert people_gap(g.units[i], g.units[j].x, g.units[j].y) > 0.4 }
+    }
+}
+
+test "contractors go where their hero goes, and nobody sends them anywhere else" {
+    let g = company(.Jake, [.Pacholo, .Sean])
+    let hero = g.units[0].id
+    let mate = g.units[1].id
+    assert g.send(0, [mate], 50.0, 40.0) == .Some(.NobodyThere)
+    assert g.send(0, [hero], 55.0, 40.0) is .None
+    people_run(mut g, 8.0)
+    for u in g.units { assert people_gap(u, 55.0, 40.0) < 2.5 }
+}
+
+test "a contractor who has lost their hero comes after them" {
+    let g = company(.Jake, [.Pacholo])
+    g.units[1].x = 60.0
+    people_run(mut g, 10.0)
+    assert people_gap(g.units[1], 40.0, 40.0) < 6.0
+}
+
+test "contractors shoot, and harder under a good crew chief" {
+    let harm: Vec<f32> = []
+    for ranks in [0u64, 2] {
+        let g = company(.Jake, [.Pacholo])
+        g.units[0].out = true
+        for _ in 0..ranks { g.learn(.CrewChief) }
+        let i = guns_target(mut g, 43.0, 40.0)
+        people_run(mut g, 5.0)
+        harm.push(guns_harm(g, i))
+    }
+    assert harm[0] > 60.0
+    assert close_to(harm[1] / harm[0], 1.4)
+}
+
+test "a contractor is knocked out until dawn, and their help stays" {
+    let g = first_day(.Jake, [.Cherry])
+    let before = g.with(.Cherry, 1.08)
+    g.units[1].hp = -5.0
+    people_run(mut g, 1.0)
+    assert g.units.len() == 2 && g.units[1].out
+    assert g.use_skill(0, Mate.Cherry.index(), 0.0, 0.0) == .Some(.NobodyThere)
+    assert g.with(.Cherry, 1.08) == before && before == 1.08
+    g.wake_heroes()
+    assert !g.units[1].out && g.units[1].hp == g.units[1].full
+}
+
+test "second wind is the hero's own" {
+    let g = company(.Jake, [.Pacholo])
+    g.learn(.SecondWind)
+    for u in mut g.units { u.hp = 0.0 }
+    people_run(mut g, 50.0)
+    assert !g.units[0].out && g.units[1].out
+}
+
+test "a page can't pick contractors with its box" {
+    let s = Stage.new(1)
+    s.start(3, [Player { hero: .Jake, mates: [.Pacholo, .Sean] }], 0)
+    s.select_box(0.0, 0.0, MAP_F, MAP_F, false)
+    assert s.view.picked == [s.game.units[0].id]
+}
+
+test "nobody brings an unknown contractor, or one somebody already has" {
+    let unknown: [u8; 4] = [1, 21, 255, 255]
+    let twice: [u8; 4] = [1, 3, 3, 255]
+    let shared: [u8; 8] = [1, 3, 255, 255, 2, 3, 255, 255]
+    assert read_teams(unknown).is_empty()
+    assert read_teams(twice).is_empty()
+    assert read_teams(shared).is_empty()
+}
+
+test "crew chief is only offered to those who brought somebody" {
+    for offered in [true, false] {
+        let g = first_day(.Jake, if offered { [.Pacholo] } else { [] })
+        let seen = false
+        for _ in 0..60u64 {
+            g.deal_cards()
+            if g.players[0].options.contains(.Rank(.CrewChief)) { seen = true }
+            g.players[0].options.clear()
+        }
+        assert seen == offered
+    }
+}
+
+// ---- Skills ----
+
+test "a skill is refused while it rests, for a stranger, and while a choice is open" {
+    let g = company(.Jake, [.Pacholo])
+    assert g.use_skill(0, 1, 0.0, 0.0) == .Some(.NobodyThere)
+    assert g.use_skill(3, 0, 0.0, 0.0) == .Some(.NobodyThere)
+    assert g.use_skill(0, 900, 0.0, 0.0) == .Some(.NobodyThere)
+    skill(mut g, .Pacholo)
+    assert g.units[1].rest == Mate.Pacholo.rest() && g.cues.contains(.Ability)
+    assert g.use_skill(0, 0, 0.0, 0.0) == .Some(.NotReady)
+    people_run(mut g, Mate.Pacholo.rest() + 0.1)
+    skill(mut g, .Pacholo)
+    g.units[1].rest = 0.0
+    g.screen = .Leveling
+    assert g.use_skill(0, 0, 0.0, 0.0) == .Some(.NotPlaying)
+}
+
+test "a crew chief has skills ready sooner" {
+    let g = company(.Jake, [.Sean])
+    g.learn(.CrewChief)
+    skill(mut g, .Sean)
+    assert close_to(g.units[1].rest, Mate.Sean.rest() / 1.2)
+}
+
+test "swarm it: three drones circle the hero and shoot for twenty seconds" {
+    let g = company(.Megan, [.Pacholo])
+    g.units[0].clock = 999.0
+    g.units[1].clock = 999.0
+    skill(mut g, .Pacholo)
+    assert g.boosts.drones.len() == 3
+    let i = guns_target(mut g, 43.0, 40.0)
+    people_run(mut g, 19.0)
+    assert g.boosts.drones.len() == 3 && guns_harm(g, i) > 300.0
+    for d in g.boosts.drones { assert std.f32.hypot(d.x - g.units[0].x, d.y - g.units[0].y) < 3.0 }
+    people_run(mut g, 1.2)
+    assert g.boosts.drones.is_empty()
+}
+
+test "hot reload: every gun 40% faster for six seconds" {
+    let g = company(.Megan, [.Sean])
+    let before = g.fire_rate()
+    skill(mut g, .Sean)
+    assert close_to(g.fire_rate() / before, 1.4)
+    people_run(mut g, 5.9)
+    assert g.fire_rate() > before
+    people_run(mut g, 0.2)
+    assert g.fire_rate() == before
+}
+
+test "final notice: two dollars for every zombie that drops in eight seconds" {
+    let g = company(.Megan, [.Cherry])
+    skill(mut g, .Cherry)
+    let before = g.cash
+    drop_one(mut g, .Shambler)
+    assert close_to(g.cash - before, 2.0)
+    people_run(mut g, 8.1)
+    drop_one(mut g, .Shambler)
+    assert close_to(g.cash - before, 2.0)
+}
+
+// ---- Help that's always on ----
+
+test "pacholo: levels need 12% less experience" {
+    let g = company(.Megan, [.Pacholo])
+    let alone = company(.Megan, [])
+    g.level = 20
+    alone.level = 20
+    assert close_to(g.next_level() / alone.next_level(), 0.88)
+}
+
+test "sean: everyone fires 5% faster" {
+    assert close_to(company(.Megan, [.Sean]).fire_rate() / company(.Megan, []).fire_rate(), 1.05)
+}
+
+test "cherry: 8% more income" {
+    let helped = first_day(.Megan, [.Cherry])
+    assert close_to(helped.income() / first_day(.Megan, []).income(), 1.08)
+}
+
+// ---- Combos ----
+
+test "a combo needs the hero and all its contractors with the same player" {
+    assert company(.Dana, [.Pacholo, .Sean]).has_combo(.AgentSwarm)
+    assert !company(.Dana, [.Pacholo]).has_combo(.AgentSwarm)
+    assert !company(.Jake, [.Pacholo, .Sean]).has_combo(.AgentSwarm)
+    let g = company(.Dana, [.Pacholo])
+    g.players.push(Player { hero: .Jake, mates: [.Sean] })
+    assert !g.has_combo(.AgentSwarm)
+}
+
+test "token burn: double experience during all hands" {
+    for (helped, worth) in [(true, 2.0f32), (false, 1.0)] {
+        let g = company(.Jake, if helped { [.Pacholo] } else { [] })
+        drop_one(mut g, .Shambler)
+        assert g.xp == 1.0
+        assert g.ability(0, 0.0, 0.0) is .None
+        drop_one(mut g, .Shambler)
+        assert g.xp == 1.0 + worth
+    }
+}
+
+test "on the books: a dollar for every zombie the backup drops" {
+    for (helped, paid) in [(true, 1.0f32), (false, 0.0)] {
+        let g = company(.Sadie, if helped { [.Cherry] } else { [] })
+        g.units.truncate(1)
+        g.units[0].out = true
+        g.add_unit(.Backup, 42.0, 40.0)
+        let i = guns_target(mut g, 45.0, 40.0)
+        g.zombies[i].hp = 20.0
+        people_run(mut g, 3.0)
+        assert g.zombies[i].hp <= 0.0 && close_to(g.cash, paid + guns_field().cash)
+    }
+}
+
+test "agent swarm: twice the drones, and every shot jumps on" {
+    let g = company(.Dana, [.Pacholo, .Sean])
+    for u in mut g.units { u.clock = 999.0 }
+    skill(mut g, .Pacholo)
+    assert g.boosts.drones.len() == 6
+    let near = guns_target(mut g, 43.0, 40.0)
+    let behind = guns_target(mut g, 45.5, 40.0)
+    people_run(mut g, 1.0)
+    assert guns_harm(g, near) > 0.0 && guns_harm(g, behind) > 0.0
+}
+
+test "live deploy: ben's sentry guns fire 40% faster" {
+    let shots: Vec<f32> = []
+    for helped in [true, false] {
+        let g = company(.Ben, if helped { [.Sean] } else { [] })
+        assert g.ability(0, 45.0, 40.0) is .None
+        for u in mut g.units { u.clock = 999.0 }
+        let i = guns_target(mut g, 49.0, 40.0)
+        people_play(mut g, 20.0)
+        shots.push(guns_harm(g, i))
+    }
+    // Sean's own 5% comes on top.
+    let more = shots[0] / shots[1]
+    assert more > 1.4 && more < 1.55
+}
+
+test "paid in full: a dollar more while the deal is on" {
+    let g = company(.Hannah, [.Cherry])
+    assert g.ability(0, 0.0, 0.0) is .None
+    let before = g.cash
+    drop_one(mut g, .Shambler)
+    assert close_to(g.cash - before, 4.0)
+}

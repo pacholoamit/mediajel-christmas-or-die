@@ -1,0 +1,422 @@
+/// Grows the valley from the seed: roads, water, rock, pines, wrecks, supplies and the sleepers.
+///
+/// Whatever has to stay open is marked first, so rock and trees close in on the roads and leave them as passes.
+namespace mediajel_christmas
+
+/// HQ's centre, in cells.
+priv const HEART: f32 = 64.0
+/// Nothing blocks the ground this close to HQ.
+priv const YARD_ROOM: f32 = 11.0
+/// The share of the map that can't be built on, and the part of it that's rock.
+priv const WILD_SHARE: f32 = 0.31
+priv const ROCK_SHARE: f32 = 0.06
+priv const CRATE_COUNT: u64 = 14
+priv const SLEEPERS: u64 = 245
+/// Nobody sleeps closer to HQ than this.
+priv const QUIET_ROOM: f32 = 24.5
+/// Cut-off corners at least this big get a pass. Smaller ones grow over.
+priv const POCKET: u64 = 30
+
+/// What a cell must stay free of.
+@derive(Copy, Eq)
+priv enum Keep { Anything, Wild, Blocking }
+
+/// The valley while it grows.
+priv struct Land {
+    ground: Vec<Ground>
+    keep: Vec<Keep>
+}
+
+/// Smooth random heights from 0 to 1: random values on a coarse grid, blended in between.
+priv struct Hills {
+    step: f32
+    wide: u64
+    heights: Vec<f32>
+}
+
+priv fn Game.hills(mut g: Game, step: f32) -> Hills {
+    let wide = (MAP_F / step).to_u64() + 2
+    Hills { step, wide, heights: [g.random() for _ in 0..wide * wide] }
+}
+
+priv fn Hills.at(h: Hills, x: f32, y: f32) -> f32 {
+    let cx = (x / h.step).to_u64()
+    let cy = (y / h.step).to_u64()
+    let u = std.f32.smoothstep(0.0, 1.0, x / h.step - cx.to_f32())
+    let v = std.f32.smoothstep(0.0, 1.0, y / h.step - cy.to_f32())
+    let at = cy * h.wide + cx
+    let top = std.f32.lerp(h.heights[at], h.heights[at + 1], u)
+    let bottom = std.f32.lerp(h.heights[at + h.wide], h.heights[at + h.wide + 1], u)
+    std.f32.lerp(top, bottom, v)
+}
+
+/// Pushes points about, so that shapes made from heights don't show the grid behind them.
+priv struct Warp {
+    x: Hills
+    y: Hills
+}
+
+priv fn Game.warp(mut g: Game) -> Warp { Warp { x: g.hills(10.0), y: g.hills(10.0) } }
+
+priv fn Warp.at(w: Warp, x: f32, y: f32) -> (f32, f32) {
+    let px = x + (w.x.at(x, y) - 0.5) * 16.0
+    let py = y + (w.y.at(x, y) - 0.5) * 16.0
+    (std.f32.clamp(px, 0.0, MAP_F), std.f32.clamp(py, 0.0, MAP_F))
+}
+
+/// A number from `lo` up to `hi`.
+priv fn Game.between(mut g: Game, lo: f32, hi: f32) -> f32 { lo + (hi - lo) * g.random() }
+
+priv fn from_heart(x: f32, y: f32) -> f32 { std.f32.hypot(x - HEART, y - HEART) }
+
+priv fn mid_x(c: u64) -> f32 { (c % MAP).to_f32() + 0.5 }
+priv fn mid_y(c: u64) -> f32 { (c / MAP).to_f32() + 0.5 }
+
+pub fn Game.grow_valley(mut g: Game) {
+    g.crates.clear()
+    g.buildings.clear()
+    g.zombies.clear()
+    g.sites = Vec.filled(CELLS, 0)
+    g.hunt = Field {}
+    g.stale = true
+    let land = Land { ground: Vec.filled(CELLS, Ground.Snow), keep: Vec.filled(CELLS, Keep.Anything) }
+    land.disc(HEART, HEART, 4.6, .Road)
+    for c in 0..CELLS {
+        if from_heart(mid_x(c), mid_y(c)) < YARD_ROOM { land.keep[c] = .Blocking }
+    }
+    g.lay_roads(mut land)
+    g.pour_water(mut land)
+    g.raise_rock(mut land)
+    g.plant_pines(mut land)
+    while !land.join_up() {}
+    g.ground = std.mem.take(mut land.ground)
+    g.drop_crates()
+    g.lay_sleepers()
+}
+
+/// Paints a round patch, on snow only unless it's a road.
+priv fn Land.disc(mut l: Land, x: f32, y: f32, radius: f32, kind: Ground) {
+    let from = cell_at(x - radius, y - radius)
+    let to = cell_at(x + radius, y + radius)
+    for cy in from / MAP..=to / MAP {
+        for cx in from % MAP..=to % MAP {
+            let c = cell(cx, cy)
+            if std.f32.hypot(mid_x(c) - x, mid_y(c) - y) > radius { continue }
+            if kind == .Road || l.ground[c] == .Snow { l.ground[c] = kind }
+        }
+    }
+}
+
+priv fn Land.mark(mut l: Land, x: f32, y: f32, radius: f32, keep: Keep) {
+    let from = cell_at(x - radius, y - radius)
+    let to = cell_at(x + radius, y + radius)
+    for cy in from / MAP..=to / MAP {
+        for cx in from % MAP..=to % MAP {
+            let c = cell(cx, cy)
+            if l.keep[c] != .Blocking && std.f32.hypot(mid_x(c) - x, mid_y(c) - y) <= radius { l.keep[c] = keep }
+        }
+    }
+}
+
+// ---- Roads, yards and wrecks ----
+
+/// One road from HQ to a spot on the edge, swinging out to one side on the way.
+@derive(Copy)
+priv struct Lane {
+    to_x: f32
+    to_y: f32
+    swing: f32
+    sway: f32
+}
+
+/// The point a share `t` of the way along, and the direction across the road there.
+priv fn Lane.at(r: Lane, t: f32) -> (f32, f32, f32, f32) {
+    let (dx, dy) = field_unit(r.to_x - HEART, r.to_y - HEART)
+    let off = r.swing * (t * std.f32.PI).sin() + r.sway * (t * std.f32.TAU * 1.5).sin() * t
+    (std.f32.lerp(HEART, r.to_x, t) - dy * off, std.f32.lerp(HEART, r.to_y, t) + dx * off, -dy, dx)
+}
+
+priv fn Game.lay_roads(mut g: Game, mut land: Land) {
+    let lanes: Vec<Lane> = []
+    let extra = if g.random() < 0.6 { 1u64 } else { 0 }
+    for i in 0..4 + extra {
+        let along = HEART + g.between(-38.0, 38.0)
+        let (to_x, to_y): (f32, f32) = match side_at(if i < 4 { i } else { (g.random() * 4.0).to_u64() }) {
+            .North => (along, 0.0),
+            .East => (MAP_F, along),
+            .South => (along, MAP_F),
+            .West => (0.0, along),
+        }
+        lanes.push(Lane { to_x, to_y, swing: g.between(-11.0, 11.0), sway: g.between(-3.0, 3.0) })
+    }
+    for lane in lanes {
+        for i in 0..=200 {
+            let (x, y, _, _) = lane.at(i.to_f32() / 200.0)
+            land.disc(x, y, 1.45, .Road)
+            land.mark(x, y, 1.45, .Blocking)
+            land.mark(x, y, 2.8, .Wild)
+        }
+    }
+    let first = (g.random() * 4.0).to_u64()
+    g.lay_yard(mut land, lanes[first])
+    if g.random() < 0.65 { g.lay_yard(mut land, lanes[(first + 2) % 4]) }
+    for lane in lanes { g.leave_wrecks(mut land, lane) }
+}
+
+/// A derelict yard beside a road: patchy asphalt with rows of wrecks.
+priv fn Game.lay_yard(mut g: Game, mut land: Land, lane: Lane) {
+    let (x, y, across_x, across_y) = lane.at(g.between(0.42, 0.72))
+    let side = if g.random() < 0.5 { 7.0f32 } else { -7.0f32 }
+    let wide = 10 + (g.random() * 5.0).to_u64()
+    let deep = 7 + (g.random() * 4.0).to_u64()
+    let left = std.f32.clamp(x + across_x * side - wide.to_f32() * 0.5, 4.0, MAP_F - 20.0).to_u64()
+    let top = std.f32.clamp(y + across_y * side - deep.to_f32() * 0.5, 4.0, MAP_F - 20.0).to_u64()
+    for j in 0..deep {
+        for i in 0..wide {
+            let c = cell(left + i, top + j)
+            if land.keep[c] == .Blocking { continue }
+            let wreck = j % 3 == 1 && i % 4 != 0 && g.random() < 0.6
+            land.ground[c] = if wreck { .Wreck } else if g.random() < 0.85 { .Road } else { .Snow }
+            land.keep[c] = .Wild
+        }
+    }
+}
+
+priv fn Game.leave_wrecks(mut g: Game, mut land: Land, lane: Lane) {
+    let t = g.between(0.24, 0.34)
+    while t < 0.96 {
+        let (x, y, across_x, across_y) = lane.at(t)
+        let side = if g.random() < 0.5 { 2.2f32 } else { -2.2f32 }
+        let c = cell_at(x + across_x * side, y + across_y * side)
+        if land.keep[c] != .Blocking { land.ground[c] = .Wreck }
+        t += g.between(0.08, 0.2)
+    }
+}
+
+// ---- Water, rock and trees ----
+
+/// A frozen river past town, or a lake.
+priv fn Game.pour_water(mut g: Game, mut land: Land) {
+    let angle = g.random() * std.f32.TAU
+    let (dy, dx) = std.f32.sin_cos(angle)
+    if g.random() < 0.5 {
+        let far = g.between(27.0, 40.0)
+        let bend = g.random() * std.f32.TAU
+        for i in 0..260 {
+            let s = i.to_f32() - 130.0
+            let off = far + 6.0 * (s * 0.06 + bend).sin() + 2.5 * (s * 0.17 + bend * 2.0).sin()
+            let x = HEART + dx * off - dy * s
+            let y = HEART + dy * off + dx * s
+            if on_map(x, y) { land.disc(x, y, 2.3 + (s * 0.11 + bend).sin() * 0.7, .Ice) }
+        }
+        return
+    }
+    let far = g.between(32.0, 44.0)
+    let radius = g.between(10.0, 14.0)
+    let shore = g.hills(5.0)
+    for c in 0..CELLS {
+        let x = mid_x(c)
+        let y = mid_y(c)
+        let from_middle = std.f32.hypot(x - HEART - dx * far, y - HEART - dy * far)
+        if land.ground[c] == .Snow && from_middle < radius * (0.65 + 0.6 * shore.at(x, y)) { land.ground[c] = .Ice }
+    }
+}
+
+/// Turns the best-rated cells of open snow into `kind`, at most `count` of them. Ratings run from 0 to 1.
+priv fn Land.cover(mut l: Land, rating: Vec<f32>, count: u64, kind: Ground) {
+    let free = [l.ground[c] == .Snow && l.keep[c] == .Anything for c in 0..CELLS]
+    let bins = Vec.filled(1001, 0u64)
+    for c in 0..CELLS {
+        if free[c] { bins[(std.f32.clamp(rating[c], 0.0, 1.0) * 1000.0).to_u64()] += 1 }
+    }
+    let line: u64 = 1001
+    let sum: u64 = 0
+    while line > 1 && sum + bins[line - 1] <= count {
+        line -= 1
+        sum += bins[line]
+    }
+    for c in 0..CELLS {
+        if free[c] && std.f32.clamp(rating[c], 0.0, 1.0) * 1000.0 >= line.to_f32() { l.ground[c] = kind }
+    }
+}
+
+/// Long outcrops, along lines where one height field passes its middle.
+priv fn Game.raise_rock(mut g: Game, mut land: Land) {
+    let folds = g.hills(17.0)
+    let where_at = g.hills(23.0)
+    let warp = g.warp()
+    let rating: Vec<f32> = []
+    for c in 0..CELLS {
+        let (x, y) = warp.at(mid_x(c), mid_y(c))
+        rating.push(0.7 - (folds.at(x, y) - 0.5).abs() * 2.0 + where_at.at(x, y) * 0.3)
+    }
+    land.cover(rating, (CELLS.to_f32() * ROCK_SHARE).to_u64(), .Rock)
+}
+
+/// Dense stands that lean against the rock, thinner towards town and along the edges of the map.
+priv fn Game.plant_pines(mut g: Game, mut land: Land) {
+    let stands = g.hills(13.0)
+    let clumps = g.hills(4.5)
+    let warp = g.warp()
+    let rating: Vec<f32> = []
+    let wild: u64 = 0
+    for c in 0..CELLS {
+        let x = mid_x(c)
+        let y = mid_y(c)
+        if land.ground[c] != .Snow && land.ground[c] != .Road { wild += 1 }
+        let edge = std.f32.min(std.f32.min(x, y), std.f32.min(MAP_F - x, MAP_F - y))
+        let town = std.f32.max(0.0, 22.0 - from_heart(x, y)) * 0.03
+        let rim = std.f32.max(0.0, 6.0 - edge) * 0.045
+        let (wx, wy) = warp.at(x, y)
+        rating.push(0.15 + stands.at(wx, wy) * 0.5 + clumps.at(x, y) * 0.25 + land.rock_near(c) - town - rim)
+    }
+    let wanted = (CELLS.to_f32() * WILD_SHARE).to_u64()
+    if wanted > wild { land.cover(rating, wanted - wild, .Pine) }
+}
+
+/// A little extra for cells beside rock.
+priv fn Land.rock_near(l: Land, c: u64) -> f32 {
+    let from = cell_at(mid_x(c) - 2.0, mid_y(c) - 2.0)
+    let to = cell_at(mid_x(c) + 2.0, mid_y(c) + 2.0)
+    for cy in from / MAP..=to / MAP {
+        for cx in from % MAP..=to % MAP {
+            if l.ground[cell(cx, cy)] == .Rock { return 0.12 }
+        }
+    }
+    0.0
+}
+
+// ---- Ways through ----
+
+/// Makes sure that every open cell can be reached on foot from HQ. Answers false if it had to cut a pass, which may
+/// have joined up other places too: then ask again.
+priv fn Land.join_up(mut l: Land) -> bool {
+    let seen = Vec.filled(CELLS, false)
+    let _ = l.walk_from(cell(64, 64), mut seen)
+    for c in 0..CELLS {
+        if seen[c] || l.ground[c].blocks() { continue }
+        let pocket = l.walk_from(c, mut seen)
+        if pocket.len() >= POCKET {
+            l.cut_pass(pocket, seen)
+            return false
+        }
+        for p in pocket { l.ground[p] = .Pine }
+    }
+    true
+}
+
+/// Every open cell that can be walked to from here and hasn't been seen before. Marks them as seen.
+priv fn Land.walk_from(l: Land, start: u64, mut seen: Vec<bool>) -> Vec<u64> {
+    let found: Vec<u64> = [start]
+    seen[start] = true
+    let i: u64 = 0
+    while i < found.len() {
+        let c = found[i]
+        i += 1
+        for turn in [0u8, 2, 4, 6] {
+            if leaves_map(c, turn) { continue }
+            let next = field_next(c, turn)
+            if seen[next] || l.ground[next].blocks() { continue }
+            seen[next] = true
+            found.push(next)
+        }
+    }
+    found
+}
+
+/// Clears a pass, three cells wide, where the least stands between a cut-off place and the ground HQ can reach.
+priv fn Land.cut_pass(mut l: Land, pocket: Vec<u64>, seen: Vec<bool>) {
+    let came = Vec.filled(CELLS, CELLS)
+    for p in pocket { came[p] = p }
+    let queue = pocket.clone()
+    let i: u64 = 0
+    while i < queue.len() {
+        let c = queue[i]
+        i += 1
+        if came[c] != c && seen[c] && !l.ground[c].blocks() { return l.clear_back(came, c) }
+        for turn in [0u8, 2, 4, 6] {
+            if leaves_map(c, turn) { continue }
+            let next = field_next(c, turn)
+            if came[next] < CELLS { continue }
+            came[next] = c
+            queue.push(next)
+        }
+    }
+}
+
+/// Clears the way back to where the search began.
+priv fn Land.clear_back(mut l: Land, came: Vec<u64>, end: u64) {
+    let c = end
+    while came[c] != c {
+        c = came[c]
+        for turn in 0u8..8 {
+            if leaves_map(c, turn) { continue }
+            let beside = field_next(c, turn)
+            if l.ground[beside].blocks() { l.ground[beside] = .Snow }
+        }
+        if l.ground[c].blocks() { l.ground[c] = .Snow }
+    }
+}
+
+priv fn leaves_map(c: u64, turn: u8) -> bool {
+    let x = c % MAP
+    let y = c / MAP
+    let east = turn == 0 || turn == 1 || turn == 7
+    let south = turn >= 1 && turn <= 3
+    let west = turn >= 3 && turn <= 5
+    let north = turn >= 5 && turn <= 7
+    east && x == MAP - 1 || south && y == MAP - 1 || west && x == 0 || north && y == 0
+}
+
+// ---- Supplies and sleepers ----
+
+priv fn Game.drop_crates(mut g: Game) {
+    for i in 0..CRATE_COUNT {
+        // A few lie close enough to fetch on the first day. The others take some courage.
+        let near = i < 3
+        for _ in 0..200 {
+            let x = g.between(5.0, MAP_F - 5.0).floor() + 0.5
+            let y = g.between(5.0, MAP_F - 5.0).floor() + 0.5
+            let far = from_heart(x, y)
+            let fits = if near { far > 18.5 && far < 26.0 } else { far > 30.0 }
+            if !fits || g.ground[cell_at(x, y)].blocks() || g.crate_within(x, y, 12.0) { continue }
+            let worth = 60.0 + std.f32.min(60.0, (far - 18.0) * 1.1 + g.random() * 20.0)
+            g.crates.push(Crate { x, y, cash: (worth / 5.0).floor() * 5.0 })
+            break
+        }
+    }
+}
+
+priv fn Game.crate_within(g: Game, x: f32, y: f32, reach: f32) -> bool {
+    for c in g.crates {
+        if std.f32.hypot(c.x - x, c.y - y) < reach { return true }
+    }
+    false
+}
+
+priv fn Game.lay_sleepers(mut g: Game) {
+    for i in 0..g.crates.len() {
+        let c = g.crates[i]
+        if from_heart(c.x, c.y) > 29.0 { g.lay_group(c.x, c.y, 8 + (g.random() * 5.0).to_u64(), 4.0) }
+    }
+    for _ in 0..400 {
+        if g.zombies.len() >= SLEEPERS { return }
+        let x = g.between(4.0, MAP_F - 4.0)
+        let y = g.between(4.0, MAP_F - 4.0)
+        if from_heart(x, y) > 30.0 { g.lay_group(x, y, 4 + (g.random() * 8.0).to_u64(), 5.0) }
+    }
+}
+
+/// A loose group. Those who would stand in a tree or too close to HQ stay away.
+priv fn Game.lay_group(mut g: Game, x: f32, y: f32, count: u64, spread: f32) {
+    for _ in 0..count {
+        let angle = g.random() * std.f32.TAU
+        let far = spread * g.random().sqrt()
+        let zx = x + far * angle.cos()
+        let zy = y + far * angle.sin()
+        if !on_map(zx, zy) || from_heart(zx, zy) < QUIET_ROOM || g.ground[cell_at(zx, zy)].blocks() { continue }
+        let draw = g.random()
+        let breed: Breed = if draw < 0.025 { .Brute } else if draw < 0.15 { .Runner } else { .Shambler }
+        g.add_zombie(breed, zx, zy, .Asleep)
+    }
+}

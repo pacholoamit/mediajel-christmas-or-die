@@ -1,0 +1,64 @@
+namespace mediajel_christmas
+
+priv fn fields(line: str) -> u64 {
+    let n: u64 = 1
+    for i in 0..line.len() { if line.byte(i) == '\t' { n += 1 } }
+    n
+}
+
+test "whole numbers are rounded, and negative ones keep their sign" {
+    assert whole(12.6) == "13"
+    assert whole(0.2) == "0"
+    assert whole(-15.8) == "-16"
+    assert whole(-0.2) == "0"
+}
+
+test "every building has a line with seven parts" {
+    let g = Game.new(1)
+    for i in 0..KIND_COUNT { assert fields(catalogue_line(g, kind_at(i))) == 7 }
+}
+
+test "a generator's power is written as a gain" {
+    let g = Game.new(1)
+    assert catalogue_line(g, .Generator).contains("\t-16\t")
+    assert catalogue_line(g, .TeslaTree).contains("\t8\t")
+}
+
+test "every hero has ten words for the page, none of them empty" {
+    for i in 0..HERO_COUNT {
+        let line = hero_line(hero_at(i))
+        assert fields(line) == 10 && !line.contains("\t\t") && !line.ends_with("\t")
+    }
+}
+
+test "no two heroes share an ability" {
+    for i in 0..HERO_COUNT {
+        for j in 0..i { assert hero_at(i).bio().ability != hero_at(j).bio().ability }
+    }
+}
+
+test "every refusal says something, and done says nothing" {
+    assert refusal_words(0) == ""
+    for i in 1..14u64 { assert !refusal_words(i).is_empty() }
+}
+
+test "the guard's line carries a price" {
+    assert order_lines(Game.new(1)).contains("Guard\t")
+    assert order_lines(Game.new(1)).ends_with("\t50")
+}
+
+test "the status names the day, the date and the side of tonight's swarm" {
+    let g = Game { screen: .Playing, seed: 1, day: 2, time: 15.0, tonight: 280 }
+    let words = g.status()
+    assert words.contains("Day 3, 20 December")
+    assert words.contains("280")
+    assert words.contains("the ${g.night(3).side.label()}")
+    assert words.contains("60 seconds")
+}
+
+test "the status names every side a night comes from, and stays on the 24th" {
+    let g = Game { screen: .Playing, seed: 1, day: 6 }
+    assert g.status().contains(" and the ")
+    g.day = 9
+    assert g.status().contains("Day 10, 24 December") && g.status().contains("every side")
+}

@@ -1,0 +1,145 @@
+/// The small pictures of the valley: what the ground is like, where the town's light falls, and the minimap.
+namespace mediajel_christmas
+
+const GROUND_EVERY: f32 = 0.4
+
+/// Wears the snow down under everyone who walks on it.
+pub fn View.tread(mut v: View, g: Game, seconds: f32) {
+    if g.screen == .Leveling || seconds <= 0.0 { return }
+    let wear = seconds * 0.22
+    for z in g.zombies {
+        if z.mood == .Asleep || z.hp <= 0.0 { continue }
+        let c = cell_at(z.x, z.y)
+        v.trodden[c] = std.f32.min(v.trodden[c] + wear, 1.0)
+    }
+    for u in g.units {
+        let c = cell_at(u.x, u.y)
+        v.trodden[c] = std.f32.min(v.trodden[c] + wear * 0.5, 1.0)
+    }
+}
+
+pub fn View.forget(mut v: View) {
+    for i in 0..v.trodden.len() { v.trodden[i] = 0.0 }
+    v.ground_at = -9.0
+    v.ground_for = 0
+    v.light_for = 0
+    v.buildable_for = 0
+    v.picked.clear()
+    v.inspect = .None
+    v.aim = .Nothing
+}
+
+priv fn byte(n: f32) -> u8 { (std.f32.clamp(n, 0.0, 1.0) * 255.0).to_u8() }
+
+/// Road, ice, trampled and dark, four bytes a cell. Answers 0 when nothing worth sending changed.
+pub fn View.write_ground(mut v: View, g: Game, mut out: [u8]) -> u32 {
+    if out.len() < CELLS * 4 || g.ground.len() < CELLS { return 0 }
+    if g.wall - v.ground_at < GROUND_EVERY && g.wall >= v.ground_at { return 0 }
+    v.ground_at = g.wall
+    for c in 0..CELLS {
+        let ground = g.ground[c]
+        let built = g.sites[c] != 0
+        let worn = if built { std.f32.max(v.trodden[c], 0.75) } else { v.trodden[c] }
+        out[c * 4] = if ground == .Road { 255 } else { 0 }
+        out[c * 4 + 1] = if ground == .Ice { 255 } else { 0 }
+        out[c * 4 + 2] = byte(worn)
+        out[c * 4 + 3] = if built { 230 } else if ground.blocks() { 150 } else { 0 }
+    }
+    1
+}
+
+/// How far a building lights the ground, and in which colour.
+priv fn Kind.shine(k: Kind) -> (f32, f32, f32, f32) {
+    match k {
+        .Hq => (11.0, 1.0, 0.72, 0.42),
+        .Bunkhouse => (5.0, 0.75, 0.48, 0.22),
+        .Accounts => (5.0, 0.7, 0.55, 0.3),
+        .Generator => (3.5, 0.45, 0.28, 0.1),
+        .Armory => (4.5, 0.65, 0.3, 0.14),
+        .Wall => (1.8, 0.1, 0.05, 0.03),
+        .Gate => (4.0, 0.6, 0.42, 0.2),
+        .GunNest => (3.5, 0.34, 0.24, 0.13),
+        .FrostCannon => (4.0, 0.12, 0.34, 0.5),
+        .MortarPit => (3.5, 0.4, 0.22, 0.1),
+        .TeslaTree => (6.5, 0.2, 0.5, 0.85),
+        .Floodlight => (11.0, 1.0, 0.97, 0.86),
+        .Sentry => (3.0, 0.5, 0.2, 0.08),
+    }
+}
+
+/// Where the town's light falls, three bytes a cell. Answers 0 unless the buildings changed.
+pub fn View.write_light(mut v: View, g: Game, mut out: [u8]) -> u32 {
+    if out.len() < CELLS * 3 || v.light_for == g.layout + 1 { return 0 }
+    v.light_for = g.layout + 1
+    let glow: Vec<f32> = []
+    for _ in 0..CELLS * 3 { glow.push(0.0) }
+    for b in g.buildings { if b.up { shine(b, mut glow) } }
+    for i in 0..CELLS * 3 { out[i] = byte(glow[i] / (0.55 + glow[i])) }
+    1
+}
+
+priv fn shine(b: Building, mut glow: Vec<f32>) {
+    let (reach, red, green, blue) = b.kind.shine()
+    let x0 = std.f32.clamp(b.mid_x() - reach, 0.0, MAP_F - 1.0).to_u64()
+    let x1 = std.f32.clamp(b.mid_x() + reach, 0.0, MAP_F - 1.0).to_u64()
+    let y0 = std.f32.clamp(b.mid_y() - reach, 0.0, MAP_F - 1.0).to_u64()
+    let y1 = std.f32.clamp(b.mid_y() + reach, 0.0, MAP_F - 1.0).to_u64()
+    for y in y0..y1 + 1 {
+        for x in x0..x1 + 1 {
+            let dx = x.to_f32() + 0.5 - b.mid_x()
+            let dy = y.to_f32() + 0.5 - b.mid_y()
+            let near = std.f32.max(1.0 - std.f32.sqrt(dx * dx + dy * dy) / reach, 0.0)
+            let c = cell(x, y) * 3
+            glow[c] += red * near * near
+            glow[c + 1] += green * near * near
+            glow[c + 2] += blue * near * near
+        }
+    }
+}
+
+/// 1 for every cell where a wall could stand, near enough to town and free. Answers 0 unless the buildings changed.
+pub fn View.write_buildable(mut v: View, g: Game, mut out: [u8]) -> u32 {
+    if out.len() < CELLS || g.ground.len() < CELLS || v.buildable_for == g.layout + 1 { return 0 }
+    v.buildable_for = g.layout + 1
+    for i in 0..CELLS { out[i] = 0 }
+    for b in g.buildings { if b.up && !town_is_wall(b.kind) { open_around(g, b, mut out) } }
+    1
+}
+
+priv fn open_around(g: Game, b: Building, mut out: [u8]) {
+    let size = b.kind.plan().size
+    let far = TOWN_REACH.to_u64() + 1
+    for y in std.num.max(b.y, far + MARGIN) - far..std.num.min(b.y + size + far, MAP - MARGIN) {
+        for x in std.num.max(b.x, far + MARGIN) - far..std.num.min(b.x + size + far, MAP - MARGIN) {
+            let c = cell(x, y)
+            let dx = town_gap(x, 1, b.x, size)
+            let dy = town_gap(y, 1, b.y, size)
+            let open = g.sites[c] == 0 && !g.ground[c].blocks() && g.ground[c] != .Ice
+            if open && dx * dx + dy * dy <= TOWN_REACH * TOWN_REACH { out[c] = 1 }
+        }
+    }
+}
+
+/// One byte a cell: 0 snow, 1 road, 2 ice, 3 trees and rock, 4 building, 5 wall, 6 gate, 7 person, 8 hero, 9 zombie, 10 crate.
+pub fn write_minimap(g: Game, mut out: [u8]) -> u32 {
+    if out.len() < CELLS || g.ground.len() < CELLS { return 0 }
+    for c in 0..CELLS { out[c] = mark(g, c) }
+    for box in g.crates { if !box.taken { out[cell_at(box.x, box.y)] = 10 } }
+    for z in g.zombies { if z.hp > 0.0 { out[cell_at(z.x, z.y)] = 9 } }
+    for u in g.units { out[cell_at(u.x, u.y)] = if u.role is .Lead(_) { 8 } else { 7 } }
+    1
+}
+
+priv fn mark(g: Game, c: u64) -> u8 {
+    let site = g.sites[c].to_u64()
+    if site > 0 {
+        let kind = g.buildings[site - 1].kind
+        return if kind == .Wall { 5 } else if kind == .Gate { 6 } else { 4 }
+    }
+    match g.ground[c] {
+        .Snow => 0,
+        .Road => 1,
+        .Ice => 2,
+        .Rock | .Pine | .Wreck => 3,
+    }
+}

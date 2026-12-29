@@ -1,0 +1,189 @@
+/// The one pick after every night: three cards for the town, one of them a gift, and three for the player's own hero.
+namespace mediajel_christmas
+
+const YEAR_END_BONUS: f32 = 600.0
+/// Ranks a pick brings at most. What's owed beyond that waits for the next morning.
+const MOST_RANKS: u64 = 3
+/// Seconds several players have for their two picks.
+const PICK_TIME: f32 = 20.0
+
+@derive(Copy, Eq, Hash)
+pub enum Pick { Rank(Upgrade), Gift(Gift) }
+
+/// Upgrades keep their numbers, and gifts follow after the last of them.
+pub fn Pick.number(c: Pick) -> u64 {
+    match c {
+        .Rank(u) => u.index(),
+        .Gift(gift) => UPGRADE_COUNT + gift.index(),
+    }
+}
+
+pub fn card_at(i: u64) -> Option<Pick> {
+    if i < UPGRADE_COUNT { return .Some(.Rank(upgrade_at(i))) }
+    if i < UPGRADE_COUNT + GIFT_COUNT { .Some(.Gift(gift_at(i - UPGRADE_COUNT))) } else { .None }
+}
+
+/// Whether it's for one hero rather than for the town.
+pub fn Pick.is_own(c: Pick) -> bool { if c is .Rank(u) { u.is_own() } else { false } }
+
+// ---- Dealing ----
+
+/// Deals six cards to everybody. Time stands still until everybody who's here has picked.
+pub fn Game.deal_cards(mut g: Game) {
+    g.screen = .Leveling
+    g.choice_left = if g.others() > 0 { PICK_TIME } else { -1.0 }
+    for i in 0..g.players.len() {
+        let options = g.draw_ranks(i, false, 2)
+        options.push(.Gift(g.draw_gift()))
+        for c in g.draw_ranks(i, true, 3) { options.push(c) }
+        g.players[i].options = move options
+        if !g.players[i].here { g.pick_for(i) }
+    }
+    g.close_choice()
+}
+
+/// Different upgrades for the town, or for a player's hero. Small ranks fill up what's missing.
+priv fn Game.draw_ranks(mut g: Game, player: u64, own: bool, most: u64) -> Vec<Pick> {
+    let options: Vec<Pick> = []
+    let row = [upgrade_at(i) for i in 0..UPGRADE_COUNT if upgrade_at(i).is_own() == own]
+    if g.players[player].mates.is_empty() { row.retain { u => u != .CrewChief } }
+    for small in [false, true] {
+        let pool = [u for u in row if (if small { u.is_endless() && !options.contains(.Rank(u)) } else { g.has_room(u, player) })]
+        while options.len() < most && pool.len() > 0 {
+            let k = g.random_below(pool.len())
+            options.push(.Rank(pool[k]))
+            pool[k] = pool[pool.len() - 1]
+            pool.truncate(pool.len() - 1)
+        }
+    }
+    options
+}
+
+/// How many other players are offered the same card.
+priv fn Game.offered(g: Game, c: Pick, player: u64) -> u64 {
+    let n: u64 = 0
+    for i in 0..g.players.len() { if i != player && g.players[i].options.contains(c) { n += 1 } }
+    n
+}
+
+/// Whether there's a full rank left to offer. The last one for the town isn't offered to two players at once.
+priv fn Game.has_room(g: Game, u: Upgrade, player: u64) -> bool {
+    let offered = if u.is_own() { 0 } else { g.offered(.Rank(u), player) }
+    g.times_taken(u, player) + offered < g.most(u)
+}
+
+/// A gift nobody has taken yet and nobody else is offered this morning. Money is always welcome again. Once fewer than
+/// three are left, the others come again, with less effect each time.
+priv fn Game.draw_gift(mut g: Game) -> Gift {
+    let all = [gift_at(i) for i in 0..GIFT_COUNT]
+    let fresh = [gift for gift in all if gift == .YearEndBonus || !g.has(gift)]
+    for pool in [if fresh.len() < 3 { all.clone() } else { fresh }, all] {
+        let free = [gift for gift in pool if g.offered(.Gift(gift), g.players.len()) == 0]
+        if free.len() > 0 { return free[g.random_below(free.len())] }
+    }
+    .YearEndBonus
+}
+
+// ---- Picking ----
+
+/// Ranks this card brings a player now: one for the night and one for each level that's owed. It never goes past the full
+/// ranks, except where small ones follow, and it leaves one for everybody else who's offered it. A gift counts once.
+pub fn Game.brings(g: Game, c: Pick, player: u64) -> u64 {
+    let .Rank(u) = c else { return 1 }
+    let ranks = std.num.min(1 + g.owed, MOST_RANKS)
+    if u.is_endless() { return ranks }
+    let gone = g.times_taken(u, player) + (if u.is_own() { 0 } else { g.offered(c, player) })
+    if gone < g.most(u) { std.num.min(ranks, g.most(u) - gone) } else { 0 }
+}
+
+pub fn Game.has_picked(g: Game, player: u64) -> bool { g.screen != .Leveling || g.players[player].options.is_empty() }
+
+/// Takes one of the cards this player may pick from, given by its number.
+pub fn Game.take_upgrade(mut g: Game, player: u64, i: u64) -> Option<Refusal> {
+    if g.screen != .Leveling { return .Some(.NotPlaying) }
+    let .Some(c) = card_at(i) else { return .Some(.NotReady) }
+    if !g.players[player].options.contains(c) { return .Some(.NotReady) }
+    g.pick(player, c)
+    g.close_choice()
+    .None
+}
+
+priv fn Game.pick(mut g: Game, player: u64, c: Pick) {
+    let ranks = g.brings(c, player)
+    g.players[player].options.retain { o => o.is_own() != c.is_own() }
+    match c {
+        .Rank(u) => for _ in 0..ranks { g.learn(u, player) },
+        .Gift(gift) => g.take_gift(gift),
+    }
+}
+
+/// Draws whatever somebody hasn't picked themselves.
+pub fn Game.pick_for(mut g: Game, player: u64) {
+    while g.players[player].options.len() > 0 {
+        let options = g.players[player].options.clone()
+        // The first ones are for the town, if that's still open.
+        let row = options.count({ c => c.is_own() == options[0].is_own() })
+        g.pick(player, options[g.random_below(row)])
+    }
+}
+
+/// Starts the day once nobody is picking any more. The ranks they got on top of the night's are no longer owed.
+pub fn Game.close_choice(mut g: Game) {
+    if g.screen != .Leveling { return }
+    for i in 0..g.players.len() { if !g.has_picked(i) { return } }
+    g.owed -= std.num.min(g.owed, MOST_RANKS - 1)
+    g.choice_left = -1.0
+    g.screen = .Playing
+}
+
+pub fn Game.wait_for_choice(mut g: Game) {
+    if g.choice_left < 0.0 { return }
+    g.choice_left -= STEP
+    if g.choice_left > 0.0 { return }
+    for i in 0..g.players.len() { g.pick_for(i) }
+    g.close_choice()
+}
+
+// ---- Gifts ----
+
+/// What a gift is worth: 0 without it, 1 the first time, and with each more a smaller step: a half, a third, a quarter.
+pub fn Game.gift_share(g: Game, gift: Gift) -> f32 {
+    let share: f32 = 0.0
+    let times: f32 = 0.0
+    for taken in g.gifts {
+        if taken != gift { continue }
+        times += 1.0
+        share += 1.0 / times
+    }
+    share
+}
+
+pub fn Game.take_gift(mut g: Game, gift: Gift) {
+    let wall_before = g.full_health(.Wall)
+    g.gifts.push(gift)
+    if gift == .YearEndBonus {
+        g.gain(YEAR_END_BONUS)
+        g.cues.push(.Cash)
+    }
+    let stronger = g.full_health(.Wall) / wall_before
+    for b in mut g.buildings { if town_is_wall(b.kind) { b.hp *= stronger } }
+}
+
+// ---- For the page ----
+
+/// Name, what it does, how often it was taken, full ranks there are (0 for a gift), ranks it brings now, and 1 if it's for
+/// the hero.
+pub fn card_line(g: Game, i: u64, player: u64) -> str {
+    let .Some(c) = card_at(i) else { return "" }
+    if player >= g.players.len() { return "" }
+    let own = if c.is_own() { "1" } else { "0" }
+    let (name, does) = match c {
+        .Rank(u) => u.words(g.players[player].hero),
+        .Gift(gift) => gift.words(),
+    }
+    let (taken, most): (u64, u64) = match c {
+        .Rank(u) => (g.times_taken(u, player), g.most(u)),
+        .Gift(gift) => (g.gifts.count({ o => o == gift }), 0),
+    }
+    "$name$TAB$does$TAB$taken$TAB$most$TAB${g.brings(c, player)}$TAB$own"
+}

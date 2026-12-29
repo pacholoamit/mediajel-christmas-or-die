@@ -1,0 +1,13 @@
+# Built from the sources. index.html is kept, because it's the finished game and few people have Blood.
+/out/
+.blood/
+*.o
+/mediajel_christmas
+
+# The first prototype, a different game.
+/lane-version/
+
+node_modules/
+__pycache__/
+.DS_Store
+.env*

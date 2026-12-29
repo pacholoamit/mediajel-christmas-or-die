@@ -1,0 +1,69 @@
+namespace mediajel_christmas
+
+test "the page gets ten numbers for tonight and for every night after it" {
+    let g = Game { screen: .Playing, seed: 5, day: 8, foes: Foes { fate: 3 } }
+    let n = night_numbers(g, 4)
+    assert n.len() == 40
+    // Night 9: still the 24th, no boss, nothing new.
+    let night = g.night(9)
+    assert n[0] == 9.0 && n[1] == 24.0 && n[2] == night.total.to_f32() && n[3] == night.from.to_f32()
+    assert n[4] == night.side.index().to_f32() && n[5] == -1.0 && n[6] == -1.0 && n[7] == 0.0
+    assert n[8] == night.health && n[9] == night.pace
+    // Night 10: Krampus, every side, and the first Tunnelers.
+    assert n[10] == 10.0 && n[13] == 15.0 && n[15] == 3.0 && n[17] == 1024.0
+}
+
+test "every kind has a name, says what it does and what helps" {
+    let names: Vec<str> = []
+    for i in 0..BREED_COUNT {
+        let parts = breed_line(i).split("\t")
+        assert parts.len() == 3
+        for p in parts { assert p.len() > 2 }
+        let (name, _, _) = breed_at(i).words()
+        assert !names.contains(name)
+        names.push(name)
+    }
+    assert breed_line(BREED_COUNT) == ""
+}
+
+test "sides read like a sentence" {
+    let g = Game { screen: .Playing, seed: 5, foes: Foes { fate: 3 } }
+    let night = g.night(1)
+    night.from = 1
+    assert night.from_words() == "the north"
+    night.from = 5
+    assert night.from_words() == "the north and the south"
+    night.from = 14
+    assert night.from_words() == "the east, the south and the west"
+    night.from = 15
+    assert night.from_words() == "every side"
+}
+
+test "kinds count as met once one of them has walked on" {
+    let g = Game.new(3)
+    g.start([Player { hero: .Dana }])
+    assert g.foes.met == 0
+    g.time = DUSK - STEP
+    for _ in 0..60 { g.advance(STEP) }
+    assert g.foes.met == 1
+}
+
+test "two machines that draw at different paces play the same game, with every kind and every boss" {
+    let one = Game.new(8)
+    one.start([Player { hero: .Dana }], 3)
+    let _ = one.raise(.GunNest, 70, 60)
+    let _ = one.raise(.MortarPit, 56, 60)
+    one.buildings[0].hp = 1.0e9
+    for i in 0..60 { one.add_zombie(breed_at(i % 12), 90.0 + (i % 8).to_f32(), 60.0 + (i / 8).to_f32(), .Walking) }
+    for b in BOSSES { one.add_boss(b, 100.0, 70.0) }
+    let two = one.clone()
+    for i in 0..900 {
+        one.wall += STEP
+        two.wall += if i % 4 == 0 { 0.2 } else { 0.0 }
+        one.step()
+        two.step()
+        if i % 100 == 99 { assert one.fingerprint() == two.fingerprint() }
+    }
+    two.foes.bell += 1.0
+    assert one.fingerprint() != two.fingerprint()
+}

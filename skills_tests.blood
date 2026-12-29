@@ -1,0 +1,230 @@
+namespace mediajel_christmas
+
+/// Runs people, guns and town, with a swarm that stands still.
+priv fn hold_out(mut g: Game, seconds: f32) {
+    for _ in 0..std.f32.round(seconds / STEP).to_u64() {
+        g.ticks += 1
+        g.sort_herd()
+        g.step_people()
+        g.step_guns()
+        g.step_town()
+    }
+}
+
+/// A hero and one contractor whose guns stay cold, so that only the skill does harm.
+priv fn quiet_company(hero: Hero, mates: Vec<Mate>) -> Game {
+    let g = company(hero, mates)
+    for u in mut g.units { u.clock = 9999.0 }
+    g
+}
+
+test "every skill but the unknown ones can be used" {
+    for i in 0..MATE_COUNT {
+        let g = quiet_company(.Megan, [mate_at(i)])
+        let _ = guns_target(mut g, 44.0, 40.0)
+        g.units[0].rest = 30.0
+        skill(mut g, mate_at(i), 44.0, 40.0)
+        assert g.units[1].rest >= 60.0 && g.units[1].rest <= 120.0
+        hold_out(mut g, 1.0)
+    }
+}
+
+test "skills that need a spot are refused off the map, and those that need somebody when nobody is near" {
+    let g = quiet_company(.Megan, [.Tim, .Royce, .JC])
+    assert g.use_skill(0, Mate.Tim.index(), -4.0, 0.0) == .Some(.OffMap)
+    g.sort_herd()
+    for m in [Mate.Royce, .JC] {
+        assert g.use_skill(0, m.index(), 44.0, 40.0) == .Some(.NobodyThere)
+    }
+    for u in g.units { assert u.rest == 0.0 }
+}
+
+priv fn sentries(g: Game) -> u64 { g.buildings.count({ b => b.kind == .Sentry && b.up }) }
+
+priv fn backups(g: Game) -> u64 { g.units.count({ u => u.role == .Backup }) }
+
+test "auto scaling: two sentry guns for thirty seconds" {
+    let g = quiet_company(.Megan, [.JohnJoseph])
+    skill(mut g, .JohnJoseph)
+    assert sentries(g) == 2
+    hold_out(mut g, 29.5)
+    assert sentries(g) == 2
+    hold_out(mut g, 1.0)
+    assert sentries(g) == 0
+}
+
+test "real-time bid: one hard shot each for the twelve nearest" {
+    let g = quiet_company(.Megan, [.Royce])
+    for k in 0..14u64 { let _ = guns_target(mut g, 41.0 + 0.6 * k.to_f32(), 41.0) }
+    skill(mut g, .Royce)
+    assert hurt_ones(g).count({ h => h }) == 12
+    assert guns_harm(g, 0) >= 100.0 && guns_harm(g, 13) == 0.0
+}
+
+test "force push: the crowd is thrown back, but not into walls, and bosses stand" {
+    let g = quiet_company(.Megan, [.Verdel])
+    g.add_zombie(.Shambler, 42.0, 40.0, .Walking)
+    g.add_zombie(.Shambler, 38.0, 40.0, .Walking)
+    g.add_zombie(.Krampus, 40.0, 42.0, .Walking)
+    for y in 36..45u64 { let _ = g.raise(.Wall, 36, y) }
+    skill(mut g, .Verdel, 0.0, 0.0)
+    hold_out(mut g, 1.0)
+    assert g.zombies[0].x > 45.0
+    assert g.zombies[1].x < 37.6 && g.zombies[1].x > 37.0
+    assert close_to(g.zombies[2].y, 42.0)
+}
+
+test "call list: two colleagues for 45 seconds" {
+    let g = quiet_company(.Megan, [.Kim])
+    skill(mut g, .Kim)
+    assert backups(g) == 2
+    hold_out(mut g, 44.0)
+    assert backups(g) == 2
+    hold_out(mut g, 1.5)
+    assert backups(g) == 0
+}
+
+test "segment: a marked crowd takes half as much again for eight seconds, wherever it goes" {
+    let g = quiet_company(.Megan, [.Kai])
+    let marked = guns_target(mut g, 44.0, 40.0)
+    let other = guns_target(mut g, 56.0, 40.0)
+    skill(mut g, .Kai, 44.0, 40.0)
+    g.zombies[marked].x = 70.0
+    for i in [marked, other] { g.wound(i, 100.0) }
+    assert guns_harm(g, marked) == 150.0 && guns_harm(g, other) == 100.0
+    hold_out(mut g, 8.1)
+    g.wound(marked, 100.0)
+    assert guns_harm(g, marked) == 250.0
+}
+
+test "drag and drop: walls and gates within twelve cells are whole again" {
+    let g = quiet_company(.Megan, [.Robert])
+    let near = g.raise(.Wall, 45, 40)
+    let far = g.raise(.Wall, 55, 40)
+    let nest = g.raise(.GunNest, 44, 44)
+    for i in [near, far, nest] { g.buildings[i].hp = 5.0 }
+    skill(mut g, .Robert)
+    assert g.buildings[near].hp == g.full_health(.Wall)
+    assert g.buildings[far].hp == 5.0 && g.buildings[nest].hp == 5.0
+}
+
+test "prime time and deadline take time off what rests" {
+    let g = quiet_company(.Megan, [.Nerisa, .Dorothy])
+    g.bomb_rest = 10.0
+    g.sleigh_rest = 40.0
+    g.units[0].rest = 50.0
+    skill(mut g, .Nerisa)
+    skill(mut g, .Dorothy)
+    assert g.bomb_rest == 0.0 && g.sleigh_rest == 25.0 && g.units[0].rest == 30.0
+}
+
+test "broken links: five mines that wait for somebody to step on them" {
+    let g = quiet_company(.Megan, [.Tim])
+    skill(mut g, .Tim, 50.0, 40.0)
+    assert g.boosts.mines.len() == 5
+    hold_out(mut g, 30.0)
+    assert g.boosts.mines.len() == 5
+    let i = guns_target(mut g, g.boosts.mines[0].x, g.boosts.mines[0].y)
+    hold_out(mut g, 0.1)
+    assert guns_harm(g, i) > 100.0 && g.boosts.mines.len() < 5
+}
+
+test "flight plan: six blasts in a line from the hero" {
+    let g = quiet_company(.Megan, [.Benedict])
+    skill(mut g, .Benedict, 60.0, 40.0)
+    assert g.shots.count({ s => s.kind == .Shell }) == 6
+    for s in g.shots { assert s.to_x > 41.0 && close_to(s.to_y, 40.0) }
+}
+
+test "pull request: a crowd comes together on one spot" {
+    let g = quiet_company(.Megan, [.Ramzel])
+    for (x, y) in [(44.0f32, 40.0f32), (54.0, 40.0), (50.0, 46.0)] { g.add_zombie(.Shambler, x, y, .Walking) }
+    skill(mut g, .Ramzel, 50.0, 40.0)
+    hold_out(mut g, 2.0)
+    for z in g.zombies { assert std.f32.hypot(z.x - 50.0, z.y - 40.0) < 2.0 }
+}
+
+test "crawl budget: everything near goes at half speed for seven seconds" {
+    let g = quiet_company(.Megan, [.JackyLou])
+    let near = guns_target(mut g, 46.0, 40.0)
+    let far = guns_target(mut g, 60.0, 40.0)
+    skill(mut g, .JackyLou)
+    assert g.zombies[near].cold == 7.0 && g.zombies[far].cold == 0.0
+}
+
+test "big idea: a decoy for six seconds" {
+    let g = quiet_company(.Megan, [.Cleo])
+    skill(mut g, .Cleo, 50.0, 40.0)
+    assert g.lures.len() == 1 && g.lures[0].left == 6.0 && g.lures[0].x == 50.0
+}
+
+test "stack trace: lightning through twelve" {
+    let g = quiet_company(.Megan, [.JC])
+    for k in 0..14u64 { let _ = guns_target(mut g, 41.0 + 1.5 * k.to_f32(), 40.0) }
+    skill(mut g, .JC)
+    assert hurt_ones(g).count({ h => h }) == 12
+}
+
+test "unit test: one shot through everything in a line" {
+    let g = quiet_company(.Megan, [.Russell])
+    for k in 0..6u64 { let _ = guns_target(mut g, 42.0 + 2.0 * k.to_f32(), 39.0) }
+    let beside = guns_target(mut g, 46.0, 43.0)
+    skill(mut g, .Russell, 45.0, 39.0)
+    assert hurt_ones(g).count({ h => h }) == 6 && guns_harm(g, beside) == 0.0
+}
+
+test "merge conflict: a crowd fights itself for five seconds, but nobody fights alone" {
+    let g = quiet_company(.Megan, [.Mart])
+    let a = guns_target(mut g, 50.0, 40.0)
+    let b = guns_target(mut g, 51.0, 40.0)
+    skill(mut g, .Mart, 50.0, 40.0)
+    hold_out(mut g, 1.0)
+    assert guns_harm(g, a) > 20.0 && guns_harm(g, b) > 20.0
+    hold_out(mut g, 5.0)
+    let harm = guns_harm(g, a)
+    hold_out(mut g, 1.0)
+    assert guns_harm(g, a) == harm
+    let alone = quiet_company(.Megan, [.Mart])
+    let c = guns_target(mut alone, 50.0, 40.0)
+    skill(mut alone, .Mart, 50.0, 40.0)
+    hold_out(mut alone, 1.0)
+    assert guns_harm(alone, c) == 0.0
+}
+
+test "all channels: gun nests shoot at two at once for six seconds" {
+    let g = quiet_company(.Megan, [.Ramon])
+    let _ = g.raise(.GunNest, 45, 40)
+    line_up(mut g, [9.0, 10.0])
+    skill(mut g, .Ramon)
+    hold_out(mut g, 2.0)
+    assert hurt_ones(g) == [true, true]
+    let plain = quiet_company(.Megan, [])
+    let _ = plain.raise(.GunNest, 45, 40)
+    line_up(mut plain, [9.0, 10.0])
+    hold_out(mut plain, 2.0)
+    assert hurt_ones(plain) == [true, false]
+}
+
+test "page one: guns reach 25% farther for ten seconds" {
+    let g = quiet_company(.Megan, [.Lal])
+    let nest = g.raise(.GunNest, 45, 40)
+    let before = g.reach(g.buildings[nest])
+    skill(mut g, .Lal)
+    assert close_to(g.reach(g.buildings[nest]) / before, 1.25)
+    hold_out(mut g, 10.1)
+    assert g.reach(g.buildings[nest]) == before
+}
+
+test "bosses fight in a brawl but keep walking, and nobody under the ground is moved" {
+    let g = quiet_company(.Megan, [.Mart, .Verdel])
+    g.add_zombie(.Butcher, 44.0, 40.0, .Walking)
+    g.add_zombie(.Shambler, 45.0, 40.0, .Walking)
+    g.add_zombie(.Tunneler, 43.0, 41.0, .Walking)
+    g.zombies[2].act = .Under
+    skill(mut g, .Mart, 44.0, 40.0)
+    people_run(mut g, 0.5)
+    assert g.zombies[0].hp < g.zombies[0].full && g.zombies[0].stun == 0.0 && g.zombies[1].stun > 0.0
+    skill(mut g, .Verdel)
+    people_run(mut g, 0.5)
+    assert g.zombies[2].x == 43.0 && g.zombies[0].x == 44.0 && g.zombies[1].x > 46.0
+}

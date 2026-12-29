@@ -1,0 +1,220 @@
+/// What the statistics at the end are made of: who stopped how many, money, shots and buildings, night by night.
+namespace mediajel_christmas
+
+/// What takes a zombie's health.
+@derive(Copy, Eq, Hash)
+pub enum Source {
+    Other, GunNest, Frost, Mortar, Tesla, Sentry, Hero, Mate, Guard, Ability, Skill, Strike, Fire, LiveWire, Explosive, Bloater,
+}
+
+pub const SOURCE_COUNT: u64 = 16
+const SOURCES: [Source; 16] = [
+    .Other, .GunNest, .Frost, .Mortar, .Tesla, .Sentry, .Hero, .Mate, .Guard, .Ability, .Skill, .Strike, .Fire, .LiveWire, .Explosive, .Bloater,
+]
+
+pub fn Source.index(s: Source) -> u64 {
+    for i in 0..SOURCE_COUNT { if SOURCES[i] == s { return i } }
+    0
+}
+
+/// For a hand that belongs to no player.
+const NOBODY: u64 = 99
+const NIGHT_POINTS: u64 = 500
+const BOSS_POINTS: u64 = 1000
+
+/// Whose doing it is, what's done to the swarm right now.
+@derive(Copy, Eq, Hash)
+pub struct Hand {
+    pub source: Source = .Other
+    pub player: u64 = 99
+}
+
+/// One day and its night, once it's over.
+@derive(Copy, Hash)
+pub struct DayRow {
+    pub stopped: u64
+    pub lost: u64
+    /// Health of headquarters, 0 to 1.
+    pub hq: f32
+}
+
+/// What one player did.
+@derive(Copy, Hash)
+pub struct Tally {
+    pub kills: u64 = 0
+    pub orders: u64 = 0
+    pub downs: u64 = 0
+    pub abilities: u64 = 0
+    pub skills: u64 = 0
+}
+
+@derive(Hash)
+pub struct Report {
+    pub hand: Hand = Hand {}
+    /// Zombies stopped, by the number of the source and of the breed.
+    pub kills: Vec<u64> = Vec.filled(SOURCE_COUNT, 0)
+    pub breeds: Vec<u64> = Vec.filled(BREED_COUNT, 0)
+    pub earned: f32 = 0.0
+    pub spent: f32 = 0.0
+    pub shots: u64 = 0
+    pub strikes: u64 = 0
+    /// Buildings that fell.
+    pub lost: u64 = 0
+    pub days: Vec<DayRow> = []
+}
+
+/// Says whose doing it is, what's done to the swarm from here on.
+pub fn Game.by(mut g: Game, source: Source, player: u64 = 99) { g.report.hand = Hand { source, player } }
+
+pub fn Kind.source(k: Kind) -> Source {
+    match k {
+        .GunNest => .GunNest,
+        .FrostCannon => .Frost,
+        .MortarPit => .Mortar,
+        .TeslaTree => .Tesla,
+        .Sentry => .Sentry,
+        _ => .Other,
+    }
+}
+
+pub fn Role.source(r: Role) -> Source {
+    match r {
+        .Lead(_) => .Hero,
+        .Mate(_) => .Mate,
+        .Guard | .Backup => .Guard,
+    }
+}
+
+/// Counts a zombie that has just lost its last health.
+pub fn Game.credit(mut g: Game, i: u64) {
+    let hand = g.report.hand
+    g.report.kills[hand.source.index()] += 1
+    g.report.breeds[g.zombies[i].breed.index()] += 1
+    if hand.player < g.players.len() { g.players[hand.player].tally.kills += 1 }
+}
+
+/// The player who leads this hero, and the one who brought this contractor.
+pub fn Game.player_of(g: Game, hero: Hero) -> u64 {
+    for i in 0..g.players.len() { if g.players[i].hero == hero { return i } }
+    NOBODY
+}
+
+pub fn Game.player_with(g: Game, m: Mate) -> u64 {
+    for i in 0..g.players.len() { if g.has_mate(i, m) { return i } }
+    NOBODY
+}
+
+pub fn Game.gain(mut g: Game, money: f32) {
+    g.cash += money
+    g.report.earned += money
+}
+
+pub fn Game.spend(mut g: Game, money: f32) {
+    g.cash -= money
+    g.report.spent += money
+}
+
+/// Counts an order that was carried out. Votes and picks aren't orders.
+pub fn Game.count_order(mut g: Game, player: u64, kind: u32) {
+    if kind == 0 || (kind > 6 && kind != 11) { return }
+    g.players[player].tally.orders += 1
+    if kind == 5 { g.players[player].tally.abilities += 1 }
+    if kind == 6 { g.report.strikes += 1 }
+    if kind == 11 { g.players[player].tally.skills += 1 }
+}
+
+/// Writes down the day that's over.
+pub fn Game.close_day(mut g: Game) { g.report.days.push(g.day_row()) }
+
+/// What the day has come to so far.
+priv fn Game.day_row(g: Game) -> DayRow {
+    let stopped = g.killed
+    let lost = g.report.lost
+    for d in g.report.days {
+        stopped -= std.num.min(d.stopped, stopped)
+        lost -= std.num.min(d.lost, lost)
+    }
+    DayRow { stopped, lost, hq: std.f32.max(g.buildings[0].hp, 0.0) / g.full_health(.Hq) }
+}
+
+pub fn Game.bosses_beaten(g: Game) -> u64 {
+    let n: u64 = 0
+    // The dead team is one boss with eight animals.
+    for i in 0..BREED_COUNT { if breed_at(i).is_boss() { n += g.report.breeds[i] / (if breed_at(i) == .Reindeer { TEAM } else { 1 }) } }
+    n
+}
+
+/// How far the game got: the zombies stopped, much more for every night held, and more still for a boss.
+pub fn Game.score(g: Game) -> u64 {
+    let points = g.killed + g.nights_held() * NIGHT_POINTS + g.bosses_beaten() * BOSS_POINTS
+    (points.to_f64() * g.terms().score.to_f64()).to_u64()
+}
+
+/// The whole report, for the page. Sixteen numbers come first: how many rows there are for nights, sources, breeds,
+/// upgrades and players, then score, nights held, zombies, bosses, money earned and spent, shots, strikes, buildings
+/// built and lost, and guards and residents lost. Then the rows, in this order:
+/// - each night, the one going on included: its number, zombies stopped, buildings lost, health of headquarters 0 to 1
+/// - zombies stopped by each source, then of each breed
+/// - ranks the town took of each upgrade
+/// - each player: hero, zombies stopped, orders, knock-outs, abilities used, skills used, then ranks of each upgrade
+pub fn report_numbers(g: Game) -> Vec<f32> {
+    let r = g.report
+    let days = r.days.clone()
+    if g.buildings.len() > 0 { days.push(g.day_row()) }
+    let whole = [
+        days.len(), SOURCE_COUNT, BREED_COUNT, UPGRADE_COUNT, g.players.len(), g.score(), g.nights_held(), g.killed, g.bosses_beaten(),
+        r.earned.to_u64(), r.spent.to_u64(), r.shots, r.strikes, g.built, r.lost, g.lost_people,
+    ]
+    let out = [n.to_f32() for n in whole]
+    for i in 0..days.len() {
+        let d = days[i]
+        for n in [(i + 1).to_f32(), d.stopped.to_f32(), d.lost.to_f32(), d.hq] { out.push(n) }
+    }
+    for n in r.kills { out.push(n.to_f32()) }
+    for n in r.breeds { out.push(n.to_f32()) }
+    for i in 0..UPGRADE_COUNT { out.push(if upgrade_at(i).is_own() { 0.0 } else { g.times_taken(upgrade_at(i)).to_f32() }) }
+    for i in 0..g.players.len() {
+        let t = g.players[i].tally
+        for n in [g.players[i].hero.index(), t.kills, t.orders, t.downs, t.abilities, t.skills] { out.push(n.to_f32()) }
+        for k in 0..UPGRADE_COUNT { out.push(if upgrade_at(k).is_own() { g.times_taken(upgrade_at(k), i).to_f32() } else { 0.0 }) }
+    }
+    out
+}
+
+/// What the page calls a source of kills.
+pub fn source_line(i: u64) -> str {
+    if i >= SOURCE_COUNT { return "" }
+    match SOURCES[i] {
+        .Other => "Other",
+        .GunNest => "Gun nests",
+        .Frost => "Frost cannons",
+        .Mortar => "Mortars",
+        .Tesla => "Tesla trees",
+        .Sentry => "Sentry guns",
+        .Hero => "Heroes",
+        .Mate => "Contractors",
+        .Guard => "Guards and backup",
+        .Ability => "Hero abilities",
+        .Skill => "Contractor skills",
+        .Strike => "Strikes",
+        .Fire => "Fire",
+        .LiveWire => "Live wire",
+        .Explosive => "Explosive rounds",
+        .Bloater => "Bursting bloaters",
+    }
+}
+
+/// The five nights ahead, tonight first, five numbers each: how many come, their sides (1 north, 2 east, 4 south,
+/// 8 west, added up), a kind that's new or -1, a boss or -1, and the number of the day. When two kinds are new, it's
+/// the one with the higher number, which is the odder one.
+pub fn forecast_numbers(g: Game) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for ahead in 1..6u64 {
+        let night = g.night(g.day + ahead)
+        let new: f32 = -1.0
+        for i in 0..BREED_COUNT { if night.is_new(breed_at(i)) { new = i.to_f32() } }
+        let boss: f32 = if night.bosses.is_empty() { -1.0 } else { night.bosses[0].index().to_f32() }
+        for n in [night.total.to_f32(), night.from.to_f32(), new, boss, night.number.to_f32()] { out.push(n) }
+    }
+    out
+}

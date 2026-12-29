@@ -1,0 +1,368 @@
+/// The people: heroes, guards and backups. How they walk, shoot and get hurt, and the orders they take.
+namespace mediajel_christmas
+
+const HERO_HEALTH: f32 = 260.0
+const GUARD_HEALTH: f32 = 110.0
+const BACKUP_TIME: f32 = 35.0
+const WALK_SPEED: f32 = 3.4
+const MAX_GUARDS: u64 = 24
+/// Room somebody takes, and the wider spacing of a group that has arrived.
+const UNIT_ROOM: f32 = 0.55
+const SPACING: f32 = 0.62
+/// Spots tried around a point before giving up. The last one is about nine cells away.
+const SPOTS_TRIED: u64 = 200
+/// The angle that spreads spots evenly around a point.
+const GOLDEN: f32 = 2.3999632
+
+/// Seconds without a bite before wounds close, and the health they give back per second.
+const HEAL_WAIT: f32 = 5.0
+const HEAL_RATE: f32 = 4.0
+const CRATE_REACH: f32 = 0.9
+
+/// What everybody but the heroes carries.
+const RIFLE: Weapon = Weapon { range: 6.5, damage: 11.0, reload: 0.5 }
+
+priv fn first_name(h: Hero) -> str { if h.is_legend() { h.bio().name } else { h.bio().name.split(" ")[0].clone() } }
+
+/// What the news calls somebody.
+priv fn Role.call(r: Role) -> str {
+    match r {
+        .Lead(hero) => first_name(hero),
+        .Mate(m) => m.card().call,
+        .Guard => "A guard",
+        .Backup => "A colleague",
+    }
+}
+
+/// Whether they're knocked out rather than lost.
+pub fn Role.lasts(r: Role) -> bool { r is .Lead(_) || r is .Mate(_) }
+
+priv fn is_mate(u: Unit) -> bool { u.role is .Mate(_) }
+
+pub fn Game.add_unit(mut g: Game, role: Role, x: f32, y: f32, owner: u64 = 0) {
+    let full = match role {
+        .Lead(_) => HERO_HEALTH * g.toughness(owner),
+        .Mate(_) => MATE_HEALTH,
+        .Guard | .Backup => GUARD_HEALTH,
+    }
+    let left: f32 = if role == .Backup { BACKUP_TIME } else { -1.0 }
+    g.units.push(Unit { id: g.next_id, owner, role, x, y, hp: full, full, left, goal_x: x, goal_y: y })
+    g.next_id += 1
+}
+
+// ---- Every step ----
+
+pub fn Game.step_people(mut g: Game) {
+    g.step_fire()
+    g.count_fallen()
+    g.step_boosts()
+    let rate = STEP * g.fire_rate()
+    for i in 0..g.units.len() {
+        g.units[i].dx = 0.0
+        g.units[i].dy = 0.0
+        g.pass_time(i, rate)
+        if g.units[i].out {
+            g.lie(i)
+            continue
+        }
+        if is_mate(g.units[i]) { g.follow(i) }
+        g.walk(i)
+        g.defend(i)
+        g.open_crates(i)
+    }
+    g.make_room()
+}
+
+/// Heroes and contractors with no health left stay where they lie. Everyone else is taken off the list.
+priv fn Game.count_fallen(mut g: Game) {
+    let kept: u64 = 0
+    for i in 0..g.units.len() {
+        let u = g.units[i]
+        if u.role.lasts() {
+            if u.hp <= 0.0 && !u.out {
+                g.news.push("${u.role.call()} is knocked out. Back at dawn.")
+                g.cues.push(.Hurt)
+                u.out = true
+                u.down = 0.0
+                if u.role is .Lead(_) && u.owner < g.players.len() { g.players[u.owner].tally.downs += 1 }
+                u.route = .None
+            }
+            if u.out { u.hp = 0.0 }
+        } else if u.hp <= 0.0 {
+            g.lose(u)
+            continue
+        } else if u.left == 0.0 {
+            g.effects.push(Effect { kind: .Dust, x: u.x, y: u.y, size: 0.6 })
+            continue
+        }
+        g.units[kept] = u
+        kept += 1
+    }
+    g.units.truncate(kept)
+}
+
+priv fn Game.lose(mut g: Game, u: Unit) {
+    g.effects.push(Effect { kind: .Gore, x: u.x, y: u.y })
+    g.stains.push(Stain { x: u.x, y: u.y, size: 0.7, kind: 0.0 })
+    g.cues.push(.Hurt)
+    if u.role != .Guard { return }
+    g.lost_people += 1
+    g.news.push("A guard is lost.")
+}
+
+/// Knocked out. Some get up again before dawn, with half their health.
+priv fn Game.lie(mut g: Game, i: u64) {
+    let u = g.units[i]
+    g.units[i].down = u.down + STEP
+    let .Some(wait) = g.second_wind(u.owner) else { return }
+    if is_mate(u) || g.units[i].down < wait { return }
+    stand_up(mut g.units[i])
+    g.units[i].hp = u.full * 0.5
+    g.news.push("${u.role.call()} is back on their feet.")
+}
+
+priv fn Game.pass_time(mut g: Game, i: u64, pace: f32) {
+    let u = g.units[i]
+    let rate = pace
+    g.units[i].rest = std.f32.max(0.0, u.rest - STEP)
+    g.units[i].since = u.since + STEP
+    if u.role == .Guard && g.boosts.overtime > 0.0 { rate *= OVERTIME_RATE }
+    // Aiming takes longer on the move.
+    g.units[i].clock = u.clock - (if u.route is .Some(_) { rate * 0.5 } else { rate })
+    if u.left > 0.0 { g.units[i].left = std.f32.max(0.0, u.left - STEP) }
+    // Below zero, `hurt` counts the time since the last bite.
+    g.units[i].hurt = std.f32.max(- HEAL_WAIT, u.hurt - STEP)
+    if !u.out && u.hurt <= - HEAL_WAIT { g.units[i].hp = std.f32.min(u.full, u.hp + HEAL_RATE * STEP) }
+}
+
+// ---- Walking ----
+
+/// Whether somebody could stand here. Gates are open to people.
+priv fn Game.walkable(g: Game, x: f32, y: f32) -> bool {
+    if !on_map(x, y) || g.ground[cell_at(x, y)].blocks() { return false }
+    let .Some(i) = g.building_at(x, y) else { return true }
+    g.buildings[i].kind == .Gate
+}
+
+/// Whether one can walk straight from one point to another.
+priv fn Game.clear_way(g: Game, x0: f32, y0: f32, x1: f32, y1: f32) -> bool {
+    let parts = (std.f32.hypot(x1 - x0, y1 - y0) * 5.0).to_u64() + 1
+    for k in 0..parts + 1 {
+        let t = k.to_f32() / parts.to_f32()
+        if !g.walkable(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t) { return false }
+    }
+    true
+}
+
+/// Contractors keep up with their hero.
+pub fn Game.walk_speed(g: Game, u: Unit) -> f32 {
+    WALK_SPEED * g.with(.Ramzel, 1.15) * (if u.role.lasts() { 1.0 + 0.12 * g.rank(.Boots, u.owner) } else { 1.0 })
+}
+
+priv fn Game.walk(mut g: Game, i: u64) {
+    let u = g.units[i]
+    let .Some(r) = u.route else { return }
+    let away = std.f32.hypot(u.goal_x - u.x, u.goal_y - u.y)
+    let stride = g.walk_speed(u) * STEP
+    if away <= stride {
+        g.shift_unit(i, u.goal_x - u.x, u.goal_y - u.y)
+        g.units[i].route = .None
+        return
+    }
+    let way = ((u.goal_x - u.x) / away, (u.goal_y - u.y) / away)
+    if away > 6.0 || !g.clear_way(u.x, u.y, u.goal_x, u.goal_y) {
+        if g.is_cut(r, u) { g.routes[r] = g.route_to(u.goal_x, u.goal_y) }
+        way = g.routes[r].way(u.x, u.y)
+    }
+    if way.0 == 0.0 && way.1 == 0.0 {
+        g.units[i].route = .None
+        return
+    }
+    g.shift_unit(i, way.0 * stride, way.1 * stride)
+    g.units[i].heading = turn_towards(u.heading, std.f32.atan2(way.1, way.0), TURN_SPEED * STEP)
+}
+
+/// Whether something was built on the next cell of a route since it was laid out.
+priv fn Game.is_cut(g: Game, r: u64, u: Unit) -> bool {
+    let turn = g.routes[r].turn[cell_at(u.x, u.y)]
+    if turn > 7 { return false }
+    let (s, c) = std.f32.sin_cos(turn.to_f32() * std.f32.PI * 0.25)
+    !g.walkable(std.f32.floor(u.x) + 0.5 + std.f32.round(c), std.f32.floor(u.y) + 0.5 + std.f32.round(s))
+}
+
+/// Moves somebody as far as the ground allows, along a wall if need be.
+priv fn Game.shift_unit(mut g: Game, i: u64, dx: f32, dy: f32) {
+    let u = g.units[i]
+    let moves: [(f32, f32); 3] = [(dx, dy), (dx, 0.0), (0.0, dy)]
+    for m in moves {
+        if !g.walkable(u.x + m.0, u.y + m.1) { continue }
+        g.units[i].x = u.x + m.0
+        g.units[i].y = u.y + m.1
+        g.units[i].dx = u.dx + m.0
+        g.units[i].dy = u.dy + m.1
+        return
+    }
+}
+
+/// Eases people apart who stand in each other.
+priv fn Game.make_room(mut g: Game) {
+    for i in 0..g.units.len() {
+        for j in 0..i {
+            let a = g.units[i]
+            let b = g.units[j]
+            if a.out || b.out { continue }
+            let dx = a.x - b.x
+            let dy = a.y - b.y
+            let away = std.f32.hypot(dx, dy)
+            if away > UNIT_ROOM - 0.02 { continue }
+            // On the very same spot there's no telling which way is apart.
+            let (s, c) = std.f32.sin_cos(i.to_f32() * GOLDEN)
+            let way = if away > 0.01 { (dx / away, dy / away) } else { (c, s) }
+            let push = (UNIT_ROOM - away) * 0.1
+            g.shift_unit(i, way.0 * push, way.1 * push)
+            g.shift_unit(j, - way.0 * push, - way.1 * push)
+        }
+    }
+}
+
+// ---- Shooting and finding ----
+
+priv fn Game.defend(mut g: Game, i: u64) {
+    let u = g.units[i]
+    if u.role is .Lead(hero) { g.tend_weapon(i, hero) }
+    if u.clock > 0.0 { return }
+    let target = if u.role is .Lead(hero) { g.hero_target(u, hero) } else { g.nearest_zombie(u.x, u.y, 0.0, RIFLE.range) }
+    let .Some(zombie) = target else {
+        g.units[i].clock = look_again(i)
+        return
+    }
+    if u.route is .None {
+        let to = std.f32.atan2(g.zombies[zombie].y - u.y, g.zombies[zombie].x - u.x)
+        g.units[i].heading = turn_towards(u.heading, to, TURN_SPEED * STEP)
+        if angle_between(g.units[i].heading, to).abs() > AIMED { return }
+    }
+    let reload = if u.role is .Lead(hero) { hero_reload(u, hero) } else { RIFLE.reload }
+    g.units[i].clock = reload + std.f32.max(u.clock, - STEP)
+    g.by(u.role.source(), u.owner)
+    if u.role is .Lead(hero) { g.fire_weapon(i, hero, zombie) } else { g.fire_rifle(u, zombie) }
+    g.units[i].since = 0.0
+}
+
+/// Guards hit harder beside a good leader, contractors under a good crew chief.
+priv fn Game.fire_rifle(mut g: Game, u: Unit, zombie: u64) {
+    let damage = RIFLE.damage * g.with(.Kai, 1.2) * (if is_mate(u) { g.crew_chief(u.owner) } else { 1.0 + 0.2 * g.best_near(.Leader, u.x, u.y) })
+    g.shoot_at(GunRound { x: u.x, y: u.y, z: 0.7, barrel: 0.45, damage, loud: 7.0 }, zombie, u.since > 1.0)
+    if u.role == .Backup && g.zombies[zombie].hp <= 0.0 { g.gain(g.bonus(.OnTheBooks, 1.0)) }
+}
+
+priv fn Game.open_crates(mut g: Game, i: u64) {
+    let u = g.units[i]
+    for k in 0..g.crates.len() {
+        let c = g.crates[k]
+        if c.taken || std.f32.hypot(c.x - u.x, c.y - u.y) > CRATE_REACH { continue }
+        g.crates[k].taken = true
+        g.effects.push(Effect { kind: .Cash, x: c.x, y: c.y, life: 1.0 })
+        g.cues.push(.Cash)
+        if c.prize {
+            g.owed += 1
+            g.news.push("The boss left a crate behind: one more rank for everybody in the morning.")
+        }
+        if c.cash <= 0.0 { continue }
+        g.gain(c.cash)
+        g.news.push("Crate found: $$${whole(c.cash)}.")
+    }
+}
+
+// ---- Orders ----
+
+/// Dollars for a guard.
+pub fn Game.guard_price(g: Game) -> f32 { (if g.leads(.Jesuscita) { GUARD_COST * 0.75 } else { GUARD_COST }).round() }
+
+/// Hires a guard who takes orders from this player.
+pub fn Game.hire_guard(mut g: Game, player: u64) -> Option<Refusal> {
+    if g.screen != .Playing { return .Some(.NotPlaying) }
+    if g.units.count({ u => u.role == .Guard }) >= MAX_GUARDS { return .Some(.Full) }
+    if g.cash < g.guard_price() { return .Some(.NoCash) }
+    if g.crew() + 1.0 > g.beds() { return .Some(.NoCrew) }
+    let spots = spots_near(g, HQ_MID, HQ_MID + 3.0, 1, true)
+    if spots.is_empty() { return .Some(.Blocked) }
+    g.spend(g.guard_price())
+    g.add_unit(.Guard, spots[0].0, spots[0].1, player)
+    g.cues.push(.Place)
+    .None
+}
+
+/// The hero this player leads.
+pub fn Game.lead_of(g: Game, player: u64) -> Option<u64> {
+    for i in 0..g.units.len() { if g.units[i].owner == player && g.units[i].role is .Lead(_) { return .Some(i) } }
+    .None
+}
+
+/// Sends some of a player's people to one place, each to a spot of their own. Whoever has fallen since is left out.
+pub fn Game.send(mut g: Game, player: u64, ids: Vec<u32>, x: f32, y: f32) -> Option<Refusal> {
+    if g.screen != .Playing { return .Some(.NotPlaying) }
+    if !on_map(x, y) { return .Some(.OffMap) }
+    let called: Vec<u64> = []
+    for i in 0..g.units.len() {
+        let u = g.units[i]
+        if !ids.contains(u.id) { continue }
+        if u.owner != player { return .Some(.NotYours) }
+        if !u.out && !is_mate(u) { called.push(i) }
+    }
+    if called.is_empty() { return .Some(.NobodyThere) }
+    // Contractors go where their hero goes.
+    let hero = g.lead_of(player) ?? g.units.len()
+    if called.contains(hero) { for i in 0..g.units.len() { if is_mate(g.units[i]) && g.units[i].owner == player && !g.units[i].out { called.push(i) } } }
+    g.dispatch(called, x, y)
+}
+
+/// Puts people on a way to one place, each to a spot of their own.
+pub fn Game.dispatch(mut g: Game, called: Vec<u64>, x: f32, y: f32) -> Option<Refusal> {
+    let spots = spots_near(g, x, y, called.len(), false)
+    if spots.is_empty() { return .Some(.Blocked) }
+    let field = g.route_to(spots[0].0, spots[0].1)
+    let going = [i for i in called if field.turn[cell_at(g.units[i].x, g.units[i].y)] != 255]
+    if going.is_empty() { return .Some(.Blocked) }
+    for i in called { g.units[i].route = .None }
+    let r = g.free_route()
+    if r < g.routes.len() { g.routes[r] = move field } else { g.routes.push(move field) }
+    for k in 0..going.len() {
+        let spot = spots[std.num.min(k, spots.len() - 1)]
+        let i = going[k]
+        g.units[i].goal_x = spot.0
+        g.units[i].goal_y = spot.1
+        g.units[i].route = .Some(r)
+    }
+    .None
+}
+
+/// The first route nobody walks any more, or one past the last.
+priv fn Game.free_route(g: Game) -> u64 {
+    for r in 0..g.routes.len() { if !g.units.any({ u => u.route == .Some(r) }) { return r } }
+    g.routes.len()
+}
+
+/// Up to `count` places to stand around a point, nearest first, none of them behind a wall.
+priv fn spots_near(g: Game, x: f32, y: f32, count: u64, free: bool) -> Vec<(f32, f32)> {
+    let spots: Vec<(f32, f32)> = []
+    let open = g.walkable(x, y)
+    for k in 0..SPOTS_TRIED {
+        if spots.len() == count { break }
+        let (s, c) = std.f32.sin_cos(k.to_f32() * GOLDEN)
+        let far = SPACING * std.f32.sqrt(k.to_f32())
+        let sx = x + c * far
+        let sy = y + s * far
+        if !g.walkable(sx, sy) || (open && !g.clear_way(x, y, sx, sy)) { continue }
+        if free && g.units.any({ u => std.f32.hypot(u.x - sx, u.y - sy) < UNIT_ROOM }) { continue }
+        spots.push((sx, sy))
+    }
+    spots
+}
+
+/// At dawn everyone who was knocked out is on their feet again.
+pub fn Game.wake_heroes(mut g: Game) { for u in mut g.units { if u.role.lasts() { stand_up(mut u) } } }
+
+priv fn stand_up(mut u: Unit) {
+    u.out = false
+    u.hp = u.full
+}

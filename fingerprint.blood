@@ -1,0 +1,17 @@
+/// One number for a whole game, to find copies that have drifted apart.
+namespace mediajel_christmas
+
+/// Covers everything the rules use. Pictures, sounds and news stay out: they're different on every machine.
+pub fn Game.fingerprint(g: Game) -> u32 {
+    let parts: Vec<u64> = [
+        g.screen.hash(), g.seed.hash(), g.ticks.hash(), g.players.hash(), g.difficulty.hash(), g.choice_left.hash(),
+        g.day.hash(), g.time.hash(), g.side.hash(), g.tonight.hash(), g.arrivals.hash(), g.gifts.hash(),
+        g.level.hash(), g.xp.hash(), g.ranks.hash(), g.cash.hash(), g.ammo.hash(),
+        g.ground.hash(), g.sites.hash(), g.layout.hash(), g.stale.hash(), g.stale_for.hash(), g.crates.hash(), g.buildings.hash(),
+        g.zombies.hash(), g.corpses.hash(), g.lures.hash(), g.hunt.hash(), g.units.hash(), g.next_id.hash(), g.routes.hash(),
+        g.shots.hash(), g.rally.hash(), g.bounty.hash(), g.boosts.hash(), g.bomb_rest.hash(), g.sleigh_rest.hash(),
+        g.killed.hash(), g.built.hash(), g.lost_people.hash(), g.foes.hash(), g.report.hash(), g.owed.hash(),
+    ]
+    let all = parts.hash()
+    ((all ^ (all >> 32)) & 0xFFFFFFFF).to_u32()
+}

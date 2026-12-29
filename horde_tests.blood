@@ -1,0 +1,521 @@
+namespace mediajel_christmas
+
+/// Runs the swarm's part of so many steps.
+priv fn swarm_run(mut g: Game, steps: u64) {
+    for _ in 0..steps {
+        g.refresh_hunt()
+        g.sort_herd()
+        g.step_horde()
+        g.bury()
+    }
+}
+
+priv fn swarm_gap(g: Game, a: u64, b: u64) -> f32 {
+    std.f32.hypot(g.zombies[a].x - g.zombies[b].x, g.zombies[a].y - g.zombies[b].y)
+}
+
+priv fn swarm_from_hq(z: Zombie) -> f32 { std.f32.hypot(z.x - 64.0, z.y - 64.0) }
+
+priv fn swarm_person(mut g: Game, x: f32, y: f32) {
+    g.units.push(Unit { role: .Guard, x, y, hp: 60.0, full: 60.0 })
+}
+
+/// Zombies that stand where nobody can stand.
+priv fn swarm_misplaced(g: Game) -> u64 {
+    let n: u64 = 0
+    for z in g.zombies {
+        if !on_map(z.x, z.y) || g.ground[cell_at(z.x, z.y)].blocks() || g.sites[cell_at(z.x, z.y)] != 0 { n += 1 }
+    }
+    n
+}
+
+test "a zombie walks into town and bites" {
+    let g = swarm_town()
+    g.add_zombie(.Shambler, 80.0, 70.0, .Walking)
+    swarm_run(mut g, 600)
+    assert g.zombies[0].mood == .Biting
+    assert swarm_from_hq(g.zombies[0]) < 4.0
+    assert g.buildings[0].hp < Kind.Hq.plan().health
+}
+
+test "a closed wall gets bitten through, then the town behind it" {
+    let g = swarm_town()
+    swarm_ring(mut g, 58, 69, NO_GAP)
+    for i in 0..12 { g.add_zombie(.Shambler, 74.0, 60.0 + i.to_f32() * 0.7, .Walking) }
+    swarm_run(mut g, 240)
+    let bitten: u64 = 0
+    for b in g.buildings {
+        if b.kind == .Wall && b.hp < b.kind.plan().health { bitten += 1 }
+    }
+    assert bitten > 0
+    assert g.buildings[0].hp == Kind.Hq.plan().health
+    swarm_run(mut g, 3000)
+    assert g.buildings[0].hp < Kind.Hq.plan().health
+}
+
+test "with a gap in the wall, the walls are left alone" {
+    let g = swarm_town()
+    swarm_ring(mut g, 58, 69, cell(69, 60))
+    for i in 0..12 { g.add_zombie(.Shambler, 76.0, 60.0 + i.to_f32() * 0.7, .Walking) }
+    swarm_run(mut g, 900)
+    for b in g.buildings {
+        if b.kind == .Wall { assert b.hp == b.kind.plan().health }
+    }
+    assert g.buildings[0].hp < Kind.Hq.plan().health
+}
+
+test "two zombies on one spot separate" {
+    let g = swarm_plain()
+    g.add_zombie(.Shambler, 40.0, 40.0, .Walking)
+    g.add_zombie(.Shambler, 40.0, 40.0, .Walking)
+    swarm_run(mut g, 45)
+    assert swarm_gap(g, 0, 1) > 0.5
+}
+
+test "a crowd against a wall piles up in front of it" {
+    let g = swarm_town()
+    swarm_ring(mut g, 58, 69, NO_GAP)
+    for b in mut g.buildings { b.hp = 9999999.0 }
+    for i in 0..300 { g.add_zombie(.Shambler, 73.0 + (i % 20).to_f32() * 0.5, 58.0 + (i / 20).to_f32() * 0.7, .Walking) }
+    swarm_run(mut g, 600)
+    assert swarm_misplaced(g) == 0
+    let gaps: f32 = 0.0
+    for i in 0..300 {
+        assert g.zombies[i].x > 70.0 || g.zombies[i].y < 58.0 || g.zombies[i].y > 70.0
+        let nearest: f32 = 99.0
+        for j in 0..300 {
+            if i != j { nearest = std.f32.min(nearest, swarm_gap(g, i, j)) }
+        }
+        gaps += nearest
+    }
+    assert gaps / 300.0 > 0.42
+}
+
+test "in any valley the swarm reaches town from every side, and nobody ends up in a tree or off the map" (seed: u64) {
+    let g = Game { screen: .Playing, seed: seed * 7919 + 5 }
+    g.grow_valley()
+    let sleepers = g.zombies.len()
+    let _ = swarm_put(mut g, .Hq, 62, 62)
+    g.buildings[0].hp = 9999999.0
+    for i in 0..50 {
+        let along = 4.0 + i.to_f32() * 2.4
+        g.add_zombie(.Shambler, along, 0.5, .Walking)
+        g.add_zombie(.Runner, along, 127.5, .Walking)
+        g.add_zombie(.Shambler, 0.5, along, .Walking)
+        g.add_zombie(.Brute, 127.5, along, .Walking)
+    }
+    assert swarm_misplaced(g) == 0
+    let misplaced: u64 = 0
+    for _ in 0..80 {
+        swarm_run(mut g, 90)
+        misplaced += swarm_misplaced(g)
+    }
+    assert misplaced == 0
+    let there: u64 = 0
+    let asleep: u64 = 0
+    for z in g.zombies {
+        if z.mood == .Asleep { asleep += 1 } else if swarm_from_hq(z) < 14.0 { there += 1 }
+    }
+    assert there == 200 && asleep == sleepers
+}
+
+test "sleepers don't hold up a swarm, not even in a narrow pass" {
+    let g = swarm_town()
+    for y in 0..MAP {
+        if y != 64 { g.ground[cell(90, y)] = .Rock }
+    }
+    for i in 0..4 { g.add_zombie(.Shambler, 89.5 + i.to_f32() * 0.5, 64.5, .Asleep) }
+    for i in 0..60 { g.add_zombie(.Shambler, 95.0 + (i % 6).to_f32(), 60.0 + (i / 6).to_f32(), .Walking) }
+    swarm_run(mut g, 1800)
+    for i in 4..64 { assert g.zombies[i].x < 80.0 }
+}
+
+test "two streams that meet at a one-cell gap both get through" {
+    let g = swarm_town()
+    for y in 0..MAP {
+        if y != 64 { g.ground[cell(90, y)] = .Rock }
+    }
+    for i in 0..200 {
+        let y = if i % 2 == 0 { 50.0 } else { 78.0 }
+        g.add_zombie(if i % 20 == 0 { .Brute } else { .Shambler }, 91.5 + (i % 5).to_f32() * 0.6, y + (i / 10).to_f32() * 0.2, .Walking)
+    }
+    g.buildings[0].hp = 9999999.0
+    swarm_run(mut g, 2700)
+    let through: u64 = 0
+    for z in g.zombies {
+        if z.x < 90.0 { through += 1 }
+    }
+    assert through == 200
+}
+
+test "a lure within reach beats the way into town" {
+    let g = swarm_town()
+    g.add_zombie(.Shambler, 80.0, 64.0, .Walking)
+    g.add_zombie(.Shambler, 110.0, 64.0, .Walking)
+    g.lures.push(Lure { x: 90.0, y: 64.0, reach: 14.0, left: 20.0 })
+    swarm_run(mut g, 60)
+    assert g.zombies[0].x > 80.5
+    assert g.zombies[1].x < 109.5
+    swarm_run(mut g, 300)
+    assert (g.zombies[0].x - 90.0).abs() < 1.5
+    g.lures.clear()
+    swarm_run(mut g, 60)
+    assert g.zombies[0].x < 89.0
+}
+
+test "a lure burns out, and then the way into town counts again" {
+    let g = swarm_town()
+    g.add_zombie(.Shambler, 80.0, 64.0, .Walking)
+    g.lures.push(Lure { x: 90.0, y: 64.0, reach: 14.0, left: 2.0 })
+    swarm_run(mut g, 50)
+    assert g.lures.len() == 1 && g.zombies[0].x > 80.5
+    swarm_run(mut g, 15)
+    assert g.lures.is_empty()
+    swarm_run(mut g, 120)
+    assert g.zombies[0].x < 80.0
+}
+
+test "a stunned zombie stands still and a cold one walks at half speed" {
+    let g = swarm_town()
+    for y in [40.0f32, 50.0, 60.0] { g.add_zombie(.Shambler, 90.0, y, .Walking) }
+    for z in mut g.zombies { z.luck = 0.5 }
+    g.freeze(90.0, 40.0, 2.0, 1.0, 0.0)
+    g.freeze(90.0, 50.0, 2.0, 0.0, 5.0)
+    swarm_run(mut g, 28)
+    let gone: Vec<f32> = []
+    for i in 0..3 { gone.push(std.f32.hypot(g.zombies[i].x - 90.0, g.zombies[i].y - 40.0 - i.to_f32() * 10.0)) }
+    assert gone[0] == 0.0
+    assert (gone[1] * 2.0 - gone[2]).abs() < 0.1
+    swarm_run(mut g, 30)
+    assert g.zombies[0].x < 90.0
+}
+
+test "freezing never shortens a freeze and stops at its edge" {
+    let g = swarm_plain()
+    g.add_zombie(.Shambler, 50.0, 50.0, .Walking)
+    g.add_zombie(.Shambler, 54.0, 50.0, .Walking)
+    g.freeze(50.0, 50.0, 3.0, 6.0, 8.0)
+    g.freeze(50.0, 50.0, 3.0, 1.0, 1.0)
+    assert g.zombies[0].stun == 6.0 && g.zombies[0].cold == 8.0
+    assert g.zombies[1].stun == 0.0 && g.zombies[1].cold == 0.0
+}
+
+test "sleepers stay put until a building, a person or a noise comes near" {
+    let g = swarm_town()
+    g.add_zombie(.Shambler, 30.0, 30.0, .Asleep)
+    g.add_zombie(.Shambler, 100.0, 30.0, .Asleep)
+    g.add_zombie(.Shambler, 30.0, 100.0, .Asleep)
+    g.add_zombie(.Shambler, 100.0, 100.0, .Asleep)
+    swarm_run(mut g, 90)
+    for z in g.zombies { assert z.mood == .Asleep && z.dx == 0.0 && z.dy == 0.0 }
+    assert g.zombies[0].x == 30.0
+    let _ = swarm_put(mut g, .Wall, 30, 37)
+    swarm_person(mut g, 100.0, 38.0)
+    g.noise(30.0, 95.0, 6.0)
+    swarm_run(mut g, 2)
+    assert g.zombies[0].mood == .Walking
+    assert g.zombies[1].mood == .Walking
+    assert g.zombies[2].mood == .Walking
+    assert g.zombies[3].mood == .Asleep
+}
+
+test "a person within reach is bitten, one who's out is left alone" {
+    let g = swarm_town()
+    swarm_person(mut g, 90.0, 64.0)
+    swarm_person(mut g, 90.0, 90.0)
+    g.units[1].out = true
+    g.add_zombie(.Shambler, 93.5, 64.0, .Walking)
+    g.add_zombie(.Shambler, 90.5, 90.0, .Walking)
+    swarm_run(mut g, 90)
+    assert g.zombies[0].mood == .Biting
+    assert g.units[0].hp < 60.0 && g.units[0].hurt > 0.0
+    assert g.units[1].hp == 60.0
+}
+
+test "zombies turn towards people who come close" {
+    let g = swarm_town()
+    g.add_zombie(.Shambler, 90.0, 64.0, .Walking)
+    swarm_person(mut g, 90.0, 68.0)
+    swarm_run(mut g, 30)
+    assert g.zombies[0].y > 64.8
+}
+
+test "a wound hurts, wakes and never removes" {
+    let g = swarm_plain()
+    g.add_zombie(.Shambler, 50.0, 50.0, .Asleep)
+    g.wound(0, 10.0)
+    assert g.zombies[0].hp == Breed.Shambler.body().health - 10.0
+    assert g.zombies[0].hurt > 0.0 && g.zombies[0].mood == .Walking
+    g.wound(0, 500.0)
+    assert g.zombies.len() == 1 && g.zombies[0].hp <= 0.0
+    g.wound(7, 5.0)
+}
+
+test "a blast does full damage inside, half at the edge and none beyond" {
+    let g = swarm_plain()
+    for x in [50.0f32, 55.9, 59.95, 60.5] { g.add_zombie(.Krampus, x, 50.0, .Walking) }
+    g.blast(50.0, 50.0, 10.0, 100.0)
+    let full = Breed.Krampus.body().health
+    assert full - g.zombies[0].hp == 100.0
+    assert full - g.zombies[1].hp == 100.0
+    assert (full - g.zombies[2].hp - 50.0).abs() < 2.0
+    assert g.zombies[3].hp == full
+    assert g.stains.len() == 1 && g.stains[0].kind == 1.0
+    assert g.effects.len() == 1 && g.effects[0].kind == .Boom && g.effects[0].size == 10.0
+}
+
+test "a mortar shell hardly shakes the screen, a gift bomb does" {
+    let plan = Kind.MortarPit.plan()
+    let shell = Game.new(1)
+    shell.blast(64.0, 64.0, plan.splash, plan.damage)
+    let bomb = Game.new(1)
+    bomb.blast(64.0, 64.0, 3.6, 320.0)
+    assert shell.shake < 0.1
+    assert bomb.shake > 0.9
+}
+
+test "a blast shakes by its size and wakes sleepers beyond it" {
+    let small = swarm_plain()
+    small.blast(50.0, 50.0, 2.0, 100.0)
+    let big = swarm_plain()
+    big.add_zombie(.Shambler, 56.0, 50.0, .Asleep)
+    big.blast(50.0, 50.0, 4.0, 100.0)
+    assert small.shake > 0.0 && small.shake < big.shake && big.shake <= 1.0
+    assert big.zombies[0].mood == .Walking
+}
+
+test "burying leaves a corpse, blood and a count, and pays while the bounty lasts" {
+    let g = swarm_plain()
+    for i in 0..6 { g.add_zombie(if i == 0 { .Brute } else { .Shambler }, 50.0 + i.to_f32(), 50.0, .Walking) }
+    for i in 0..5 { g.wound(i, 9999.0) }
+    g.bounty = 4.0
+    g.bury()
+    assert g.zombies.len() == 1 && g.zombies[0].x == 55.0
+    assert g.corpses.len() == 5 && g.stains.len() == 5 && g.effects.len() == 5
+    assert g.killed == 5 && g.cash == 15.0
+    let groans: u64 = 0
+    for c in g.cues {
+        if c == .Groan { groans += 1 }
+    }
+    assert groans >= 1 && groans <= 2
+    for s in g.stains { assert s.size >= 0.5 && s.size <= 1.3 && s.kind == 0.0 }
+    g.bounty = 0.0
+    g.wound(0, 9999.0)
+    g.bury()
+    assert g.killed == 6 && g.cash == 15.0
+}
+
+test "corpses age, leave after 45 seconds, and the oldest go when there are too many" {
+    let g = swarm_plain()
+    for i in 0..1600 {
+        g.add_zombie(.Shambler, 20.0 + (i % 40).to_f32(), 20.0 + (i / 40).to_f32(), .Walking)
+        if i == 99 {
+            for j in 0..100 { g.wound(j, 9999.0) }
+            for _ in 0..30 { g.bury() }
+        }
+    }
+    for i in 0..g.zombies.len() { g.wound(i, 9999.0) }
+    g.bury()
+    assert g.corpses.len() == 1500
+    for c in g.corpses { assert c.age < 0.05 }
+    for _ in 0..1300 { g.bury() }
+    assert g.corpses.len() == 1500
+    for _ in 0..80 { g.bury() }
+    assert g.corpses.is_empty()
+}
+
+test "the herd lists every zombie once, under its own cell" {
+    let g = swarm_plain()
+    for _ in 0..500 {
+        let x = g.random() * 127.9
+        let y = 40.0 + g.random() * 10.0
+        g.add_zombie(.Shambler, x, y, .Walking)
+    }
+    g.sort_herd()
+    assert g.herd.len() == 500 && g.herd_at.len() == CELLS + 1
+    let seen = Vec.filled(500, false)
+    for c in 0..CELLS {
+        for k in g.herd_at[c]..g.herd_at[c + 1] {
+            let i = g.herd[k.to_u64()].to_u64()
+            assert !seen[i] && cell_at(g.zombies[i].x, g.zombies[i].y) == c
+            seen[i] = true
+        }
+    }
+    assert !seen.contains(false)
+}
+
+test "the nearest zombie is the one a full search finds" {
+    let g = swarm_plain()
+    for _ in 0..400 {
+        let x = 30.0 + g.random() * 60.0
+        let y = 30.0 + g.random() * 60.0
+        g.add_zombie(.Shambler, x, y, .Walking)
+    }
+    for i in 0..40 { g.wound(i * 7, 9999.0) }
+    g.sort_herd()
+    for i in 0..60 {
+        let x = 20.0 + i.to_f32() * 1.4
+        let y = 95.0 - i.to_f32() * 1.2
+        let best: f32 = 9.0
+        for z in g.zombies {
+            let far = std.f32.hypot(z.x - x, z.y - y)
+            if z.hp > 0.0 && far >= 3.0 && far <= best { best = far }
+        }
+        let found = g.nearest_zombie(x, y, 3.0, 9.0)
+        assert found.is_some() == (best < 9.0)
+        if found is .Some(j) { assert (std.f32.hypot(g.zombies[j].x - x, g.zombies[j].y - y) - best).abs() < 0.001 }
+    }
+}
+
+test "headings turn a little at a time" {
+    let g = swarm_town()
+    g.add_zombie(.Shambler, 90.0, 64.0, .Walking)
+    g.zombies[0].heading = 0.0
+    let before: f32 = 0.0
+    for _ in 0..60 {
+        swarm_run(mut g, 1)
+        let now = g.zombies[0].heading
+        let change = std.f32.rem_euclid(now - before + std.f32.PI, std.f32.TAU) - std.f32.PI
+        assert change.abs() < 0.35
+        before = now
+    }
+    assert before.cos() < -0.9
+}
+
+test "a zombie put into a tree or a building starts beside it" {
+    let g = swarm_town()
+    for y in 28..33 {
+        for x in 28..33 { g.ground[cell(x, y)] = .Pine }
+    }
+    g.add_zombie(.Shambler, 30.5, 30.5, .Walking)
+    g.add_zombie(.Shambler, 64.0, 64.0, .Walking)
+    g.add_zombie(.Shambler, -3.0, 400.0, .Walking)
+    assert swarm_misplaced(g) == 0
+    assert std.f32.hypot(g.zombies[0].x - 30.5, g.zombies[0].y - 30.5) < 4.0
+}
+
+test "how a zombie moved in the last step is on record" {
+    let g = swarm_town()
+    g.add_zombie(.Runner, 90.0, 64.0, .Walking)
+    swarm_run(mut g, 10)
+    let was = g.zombies[0]
+    swarm_run(mut g, 1)
+    let now = g.zombies[0]
+    assert now.dx < 0.0
+    assert (now.x - was.x - now.dx).abs() < 0.0001 && (now.y - was.y - now.dy).abs() < 0.0001
+}
+
+test "once it's under way, a step of the swarm asks for no memory" {
+    let g = swarm_town()
+    swarm_ring(mut g, 56, 71, NO_GAP)
+    for i in 0..600 { g.add_zombie(.Shambler, 73.0 + (i % 30).to_f32() * 0.5, 54.0 + (i / 30).to_f32(), .Walking) }
+    swarm_run(mut g, 60)
+    let before = std.perf.heap_allocs()
+    for _ in 0..30 {
+        g.sort_herd()
+        g.step_horde()
+        g.bury()
+    }
+    assert std.perf.heap_allocs() == before
+}
+
+/// Runs until everyone awake is near HQ, or the time is up. Answers how many are still on their way.
+priv fn swarm_late(mut g: Game, seconds: u64) -> u64 {
+    let late: u64 = 0
+    for _ in 0..seconds {
+        swarm_run(mut g, 30)
+        late = 0
+        for z in g.zombies {
+            if z.mood != .Asleep && swarm_from_hq(z) > 9.0 { late += 1 }
+        }
+        if late == 0 { return 0 }
+    }
+    late
+}
+
+test "three brutes and five others who once stood for good at the mouth of a pass get out of it" {
+    let g = Game { screen: .Playing, seed: 23770 }
+    // The week starts in the second valley of a seed.
+    g.grow_valley()
+    g.grow_valley()
+    g.zombies.clear()
+    let _ = swarm_put(mut g, .Hq, 62, 62)
+    g.buildings[0].hp = 9999999.0
+    let brutes: [(f32, f32, f32); 3] = [(14.012, 43.67, 0.15), (14.7, 41.907, 0.08), (14.683, 42.975, 0.25)]
+    let others: [(f32, f32, f32); 5] = [(14.856, 41.147, 0.44), (13.503, 42.51, 0.12), (13.842, 42.012, 0.16), (13.814, 42.937, 0.13), (14.079, 42.495, 0.06)]
+    for b in brutes {
+        g.add_zombie(.Brute, b.0, b.1, .Walking)
+        g.zombies[g.zombies.len() - 1].luck = b.2
+    }
+    for o in others {
+        g.add_zombie(.Shambler, o.0, o.1, .Walking)
+        g.zombies[g.zombies.len() - 1].luck = o.2
+    }
+    swarm_run(mut g, 3600)
+    for z in g.zombies { assert std.f32.hypot(z.x - 14.0, z.y - 43.0) > 10.0 }
+}
+
+test "a crowd gets through any crooked pass one cell wide" (seed: u64) {
+    let g = swarm_town()
+    g.seed = seed * 6151 + 3
+    g.buildings[0].hp = 9999999.0
+    // A belt of rock with one tunnel through it that bends at random.
+    for x in 84..96 {
+        for y in 0..MAP { g.ground[cell(x, y)] = .Rock }
+    }
+    let y = 50 + (g.random() * 28.0).to_u64()
+    for x in 84..96 {
+        g.ground[cell(x, y)] = .Snow
+        let bend = (g.random() * 3.0).to_u64()
+        for _ in 0..bend {
+            y = if g.random() < 0.5 { y + 1 } else { y - 1 }
+            g.ground[cell(x, y)] = .Snow
+        }
+    }
+    for _ in 0..40 {
+        let x = 97.0 + g.random() * 6.0
+        let at = y.to_f32() - 5.0 + g.random() * 10.0
+        g.add_zombie(if g.random() < 0.4 { .Brute } else { .Shambler }, x, at, .Walking)
+    }
+    assert swarm_late(mut g, 240) == 0
+}
+
+test "nobody is ever trapped by the ground alone" (seed: u64) {
+    let g = Game { screen: .Playing, seed: seed * 3571 + 7 }
+    g.grow_valley()
+    g.zombies.clear()
+    let _ = swarm_put(mut g, .Hq, 62, 62)
+    g.buildings[0].hp = 1.0e12
+    for c in 0..CELLS {
+        if c % 9 == 0 && !g.ground[c].blocks() {
+            let x = (c % MAP).to_f32() + g.random()
+            let y = (c / MAP).to_f32() + g.random()
+            g.add_zombie(if c % 2 == 0 { .Brute } else { .Shambler }, x, y, .Walking)
+        }
+    }
+    g.refresh_hunt()
+    // Without a sorted herd nobody feels the others: each walks alone.
+    for _ in 0..6000 { g.step_horde() }
+    let late: u64 = 0
+    for z in g.zombies {
+        if swarm_from_hq(z) > 6.0 { late += 1 }
+    }
+    assert late == 0
+}
+
+test "sleepers stir the same on every machine, whatever its clock for pictures says" {
+    let one = swarm_town()
+    for i in 0..20 { one.add_zombie(.Shambler, 20.0 + i.to_f32(), 20.0, .Asleep) }
+    let two = one.clone()
+    let was = one.zombies[3].heading
+    for i in 0..90 {
+        one.wall += STEP
+        two.wall += if i % 3 == 0 { STEP * 7.0 } else { 0.0 }
+        one.ticks += 1
+        two.ticks += 1
+        swarm_run(mut one, 1)
+        swarm_run(mut two, 1)
+    }
+    for i in 0..20 { assert one.zombies[i].heading == two.zombies[i].heading }
+    assert one.zombies[3].heading != was
+}

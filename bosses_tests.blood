@@ -1,0 +1,292 @@
+namespace mediajel_christmas
+
+priv fn boss_at(g: Game, breed: Breed) -> Zombie {
+    for z in g.zombies { if z.breed == breed { return z } }
+    Zombie { breed: .Turned, x: -1.0, y: -1.0, hp: 0.0 }
+}
+
+priv fn boss_index(g: Game, breed: Breed) -> u64 {
+    for i in 0..g.zombies.len() { if g.zombies[i].breed == breed { return i } }
+    99999
+}
+
+// ---- The Butcher ----
+
+test "the butcher walks straight for the nearest gun nest, past an open gap in the wall" {
+    let g = swarm_town()
+    swarm_ring(mut g, 54, 73, cell(73, 58))
+    let nest = g.raise(.GunNest, 70, 68)
+    g.buildings[nest].clock = 9999.0
+    g.add_boss(.Butcher, 90.0, 69.0)
+    let widest: f32 = 0.0
+    for _ in 0..1500 {
+        full_run(mut g, 1)
+        widest = std.f32.max(widest, (boss_at(g, .Butcher).y - 69.0).abs())
+        if !g.buildings[nest].up { break }
+    }
+    assert !g.buildings[nest].up && widest < 2.0
+    assert g.buildings[0].hp == 4000.0
+}
+
+test "the butcher hooks somebody and drags them away from town, then lets go" {
+    let g = swarm_town()
+    g.add_unit(.Guard, 80.0, 64.0)
+    g.units[0].hp = 500.0
+    g.add_boss(.Butcher, 86.0, 64.0)
+    let hooked = false
+    for _ in 0..400 {
+        full_run(mut g, 1)
+        let b = boss_at(g, .Butcher)
+        if b.grip != 0 { hooked = true }
+        if hooked && b.grip == 0 { break }
+    }
+    assert hooked
+    assert g.units[0].x > 86.0
+    assert boss_at(g, .Butcher).grip == 0
+    assert g.units[0].hp < 490.0 && g.units[0].hp > 400.0
+    assert g.stands_on(cell_at(g.units[0].x, g.units[0].y))
+}
+
+test "hit the butcher hard and he lets go at once" {
+    let g = swarm_town()
+    g.add_unit(.Guard, 82.0, 64.0)
+    g.units[0].hp = 500.0
+    g.add_boss(.Butcher, 86.0, 64.0)
+    for _ in 0..300 {
+        full_run(mut g, 1)
+        if boss_at(g, .Butcher).grip != 0 { break }
+    }
+    assert boss_at(g, .Butcher).grip == g.units[0].id
+    g.wound(boss_index(g, .Butcher), 400.0)
+    full_run(mut g, 2)
+    assert boss_at(g, .Butcher).grip == 0
+}
+
+// ---- Krampus ----
+
+test "krampus leaps over a closed wall and lands inside without breaking it" {
+    let g = swarm_town()
+    swarm_ring(mut g, 54, 73, NO_GAP)
+    g.add_boss(.Krampus, 84.0, 64.0)
+    let flew = false
+    for _ in 0..900 {
+        full_run(mut g, 1)
+        let z = boss_at(g, .Krampus)
+        if z.act == .Leaping { flew = true }
+        if flew && z.act != .Leaping { break }
+    }
+    let z = boss_at(g, .Krampus)
+    assert flew && z.x < 73.0 && z.x > 66.0
+    assert g.stands_on(cell_at(z.x, z.y))
+    for b in g.buildings { if b.kind == .Wall { assert b.up } }
+}
+
+test "his bell calls runners from tonight's side, again and again" {
+    let g = swarm_town()
+    g.side = .South
+    g.add_boss(.Krampus, 110.0, 64.0)
+    full_run(mut g, 300)
+    let first = g.arrivals.len()
+    assert first >= 8
+    for a in g.arrivals { assert a.breed == .Runner && a.side == .South && a.at <= g.time }
+    full_run(mut g, 400)
+    assert g.arrivals.len() > first
+}
+
+// ---- The dead team ----
+
+test "the dead team is eight, and charges through everything in a line, turns, and comes again" {
+    let g = swarm_town()
+    swarm_ring(mut g, 54, 73, NO_GAP)
+    let shed = g.raise(.Generator, 68, 63)
+    g.add_boss(.Reindeer, 124.0, 64.0)
+    assert count_kind(g, .Reindeer) == 8
+    let turns: u64 = 0
+    let west = false
+    let hurt = false
+    for _ in 0..1500 {
+        full_run(mut g, 1)
+        let z = boss_at(g, .Reindeer)
+        if !west && z.x < 50.0 {
+            west = true
+            turns += 1
+        } else if west && z.x > 78.0 {
+            west = false
+            turns += 1
+        }
+        if !g.buildings[shed].up || g.buildings[shed].hp < 200.0 { hurt = true }
+        for r in g.zombies { assert on_map(r.x, r.y) }
+    }
+    assert turns >= 2 && hurt
+    let broken = g.buildings.count({ b => b.kind == .Wall && !b.up })
+    assert broken >= 2 && broken < 40
+    assert g.buildings[0].hp < 4000.0 && g.screen == .Playing
+}
+
+test "they run in pairs, close together, and never jump" {
+    let g = swarm_town()
+    g.add_boss(.Reindeer, 64.0, 3.0)
+    full_run(mut g, 90)
+    for _ in 0..900 {
+        let was = [(z.x, z.y) for z in g.zombies]
+        full_run(mut g, 1)
+        for i in 0..8 {
+            assert std.f32.hypot(g.zombies[i].x - was[i].0, g.zombies[i].y - was[i].1) < 0.6
+            assert std.f32.hypot(g.zombies[i].x - g.foes.team.x, g.zombies[i].y - g.foes.team.y) < 9.0
+        }
+    }
+}
+
+// ---- The Colossus ----
+
+test "only fire and blasts crack the ice, and nothing reaches the colossus before it's gone" {
+    let g = swarm_plain()
+    g.add_boss(.Colossus, 60.0, 60.0)
+    let ice = g.zombies[0].ice
+    assert ice > 3000.0
+    g.shoot(0, 100.0, 70.0, 60.0)
+    g.wound(0, 100.0, .Shock)
+    g.wound(0, 100.0, .Frost)
+    assert ice - g.zombies[0].ice <= 20.1
+    let before = g.zombies[0].ice
+    g.wound(0, 100.0, .Fire)
+    g.wound(0, 100.0, .Blast)
+    assert (before - g.zombies[0].ice - 200.0).abs() < 0.1
+    assert g.zombies[0].hp == g.zombies[0].full
+    g.wound(0, 99999.0, .Blast)
+    assert g.zombies[0].ice == 0.0 && g.zombies[0].hp == g.zombies[0].full
+    g.shoot(0, 100.0, 70.0, 60.0)
+    assert g.zombies[0].hp == g.zombies[0].full - 100.0
+}
+
+test "guns near the colossus freeze over and can't fire for a while" {
+    let g = swarm_town()
+    g.ammo = 9999.0
+    let near = g.raise(.GunNest, 74, 63)
+    let far = g.raise(.GunNest, 74, 80)
+    g.add_boss(.Colossus, 80.0, 64.0)
+    g.add_zombie(.Brute, 80.0, 81.0, .Walking)
+    g.zombies[1].hp = 1.0e9
+    let frozen: u64 = 0
+    let shots: u64 = 0
+    for _ in 0..240 {
+        full_run(mut g, 1)
+        if g.buildings[near].frost > 0.0 {
+            frozen += 1
+            if g.buildings[near].since < STEP * 0.5 { shots += 1 }
+        }
+        assert g.buildings[far].frost == 0.0
+    }
+    assert frozen > 80 && frozen < 230 && shots <= 1
+    assert g.buildings[far].since < 1.0
+}
+
+// ---- The Choir Queen ----
+
+test "the choir queen heals and hastens the whole swarm" {
+    let g = swarm_town()
+    g.add_boss(.ChoirQueen, 110.0, 64.0)
+    g.add_zombie(.Brute, 30.0, 30.0, .Walking)
+    let i = g.zombies.len() - 1
+    g.zombies[i].hp = 100.0
+    full_run(mut g, 200)
+    assert g.zombies[i].hp > 150.0 && g.zombies[i].hp <= g.zombies[i].full
+    assert g.zombies[i].rage > 0.0
+}
+
+test "eight riot santas stay around her, shields outward, until she falls" {
+    let g = swarm_town()
+    g.add_boss(.ChoirQueen, 108.0, 64.0)
+    assert count_kind(g, .RiotSanta) == 8
+    full_run(mut g, 300)
+    let q = boss_at(g, .ChoirQueen)
+    assert q.x < 104.0
+    for z in g.zombies {
+        if z.breed != .RiotSanta { continue }
+        assert std.f32.hypot(z.x - q.x, z.y - q.y) < 3.5
+        assert (z.x - q.x) * z.heading.cos() + (z.y - q.y) * z.heading.sin() > 0.5
+    }
+    g.wound(boss_index(g, .ChoirQueen), 1.0e9)
+    full_run(mut g, 2)
+    for z in g.zombies { assert z.act != .Guarding }
+}
+
+test "she takes her time once the town is near" {
+    let g = swarm_town()
+    g.add_boss(.ChoirQueen, 108.0, 64.0)
+    full_run(mut g, 1500)
+    assert boss_at(g, .ChoirQueen).x > 72.0 && boss_at(g, .ChoirQueen).x < 86.0
+}
+
+// ---- All of them ----
+
+test "a boss leaves one crate with a prize, the dead team only when the last one is down" {
+    for breed in [Breed.Butcher, Breed.Krampus, Breed.Colossus, Breed.ChoirQueen, Breed.Reindeer] {
+        let g = swarm_town()
+        g.crates.clear()
+        g.add_boss(breed, 90.0, 64.0)
+        full_run(mut g, 3)
+        if breed == .Reindeer {
+            for _ in 0..7 {
+                g.wound(boss_index(g, breed), 1.0e9)
+                g.bury()
+            }
+            assert g.crates.is_empty()
+        }
+        let i = boss_index(g, breed)
+        g.zombies[i].ice = 0.0
+        g.wound(i, 1.0e9)
+        g.bury()
+        assert g.crates.len() == 1 && g.crates[0].prize && g.crates[0].cash > 0.0
+        assert g.stands_on(cell_at(g.crates[0].x, g.crates[0].y))
+        assert g.cues.contains(.BossDown)
+    }
+}
+
+test "the page hears which bosses are here and how much is left of them" {
+    let g = swarm_town()
+    assert boss_numbers(g).is_empty()
+    g.add_boss(.Reindeer, 100.0, 20.0)
+    g.add_boss(.Colossus, 100.0, 100.0)
+    full_run(mut g, 2)
+    let numbers = boss_numbers(g)
+    assert numbers.len() == 10
+    assert numbers[0] == 13.0 && numbers[1] == 1.0 && numbers[2] == -1.0
+    assert numbers[5] == 14.0 && numbers[6] == 1.0 && numbers[7] == 1.0
+    g.wound(0, 1.0e9)
+    full_run(mut g, 1)
+    assert (boss_numbers(g)[1] - 0.875).abs() < 0.01
+}
+
+test "in any valley every boss gets to town and hurts it" (seed: u64) {
+    for k in 0..5 {
+        let g = Game { screen: .Playing, seed: seed * 4241 + 3 }
+        g.grow_valley()
+        g.zombies.clear()
+        let _ = g.raise(.Hq, 62, 62)
+        let nest = g.raise(.GunNest, 70, 58)
+        g.buildings[nest].clock = 1.0e9
+        let breed: Breed = [Breed.Butcher, Breed.Krampus, Breed.Reindeer, Breed.Colossus, Breed.ChoirQueen][k]
+        let (x, y) = calendar_edge_spot(mut g, side_at(seed + k))
+        g.add_boss(breed, x, y)
+        let hurt = false
+        for _ in 0..7200 {
+            full_run(mut g, 1)
+            hurt = g.buildings[0].hp < 4000.0 || g.buildings[nest].hp < 450.0
+            if hurt { break }
+        }
+        assert hurt
+    }
+}
+
+test "one blast that fells the whole dead team leaves one crate and counts as one boss" {
+    let g = swarm_town()
+    g.crates.clear()
+    g.add_boss(.Reindeer, 100.0, 64.0)
+    let before = g.bosses_beaten()
+    g.sort_herd()
+    for i in 0..g.zombies.len() { if g.zombies[i].breed == .Reindeer { g.wound(i, 1.0e9) } }
+    g.bury()
+    assert g.crates.len() == 1
+    assert g.bosses_beaten() == before + 1
+}

@@ -1,0 +1,528 @@
+/// The nouns of the game: the valley, the town, the swarm and the people holding it.
+/// Shared by every other file. One cell is one unit; x runs east, y runs south.
+namespace mediajel_christmas
+
+pub const MAP: u64 = 128
+pub const CELLS: u64 = 16384
+pub const MAP_F: f32 = 128.0
+/// Seconds per simulation step.
+pub const STEP: f32 = 0.033333335
+
+/// The first day is 18 December. Each runs from dawn, through dusk, to the next dawn, and there's no last one.
+pub const FIRST_DATE: u64 = 18
+pub const DAY_LEN: f32 = 120.0
+pub const DUSK: f32 = 75.0
+
+// ---- The valley ----
+
+@derive(Copy, Eq, Hash)
+pub enum Ground { Snow, Road, Ice, Rock, Pine, Wreck }
+
+/// Rock, pines and wrecks stop everyone and can't be built on. Ice can be crossed, not built on.
+pub fn Ground.blocks(g: Ground) -> bool { g == .Rock || g == .Pine || g == .Wreck }
+
+/// A crate of supplies somebody has to walk to.
+@derive(Copy, Hash)
+pub struct Crate {
+    pub x: f32
+    pub y: f32
+    pub cash: f32
+    pub taken: bool = false
+    /// Left behind by a boss: one free power-up for every player.
+    pub prize: bool = false
+}
+
+@derive(Copy, Eq, Hash)
+pub enum Side { North, East, South, West }
+
+pub fn side_at(i: u64) -> Side {
+    match i % 4 {
+        0 => .North,
+        1 => .East,
+        2 => .South,
+        _ => .West,
+    }
+}
+
+// ---- The town ----
+
+@derive(Copy, Eq, Hash)
+pub enum Kind {
+    Hq, Bunkhouse, Accounts, Generator, Armory, Wall, Gate, GunNest, FrostCannon, MortarPit, TeslaTree, Floodlight,
+    /// Dropped by Ben. Runs out after a while.
+    Sentry,
+}
+
+pub const KIND_COUNT: u64 = 13
+
+pub fn kind_at(i: u64) -> Kind {
+    match i {
+        0 => .Hq,
+        1 => .Bunkhouse,
+        2 => .Accounts,
+        3 => .Generator,
+        4 => .Armory,
+        5 => .Wall,
+        6 => .Gate,
+        7 => .GunNest,
+        8 => .FrostCannon,
+        9 => .MortarPit,
+        10 => .TeslaTree,
+        11 => .Floodlight,
+        _ => .Sentry,
+    }
+}
+
+pub fn Kind.index(k: Kind) -> u64 {
+    match k {
+        .Hq => 0,
+        .Bunkhouse => 1,
+        .Accounts => 2,
+        .Generator => 3,
+        .Armory => 4,
+        .Wall => 5,
+        .Gate => 6,
+        .GunNest => 7,
+        .FrostCannon => 8,
+        .MortarPit => 9,
+        .TeslaTree => 10,
+        .Floodlight => 11,
+        .Sentry => 12,
+    }
+}
+
+/// What a building costs and does. Rates are per second. Zero means it doesn't.
+@derive(Copy)
+pub struct Plan {
+    pub size: u64
+    pub cost: f32
+    pub health: f32
+    /// People it takes to run.
+    pub crew: f32 = 0.0
+    /// People it houses.
+    pub beds: f32 = 0.0
+    pub draw: f32 = 0.0
+    pub supply: f32 = 0.0
+    pub income: f32 = 0.0
+    pub ammo: f32 = 0.0
+    pub ammo_store: f32 = 0.0
+    pub range: f32 = 0.0
+    pub min_range: f32 = 0.0
+    pub damage: f32 = 0.0
+    pub reload: f32 = 0.0
+    pub splash: f32 = 0.0
+    /// Ammunition per shot.
+    pub uses: f32 = 0.0
+}
+
+pub fn Kind.plan(k: Kind) -> Plan {
+    match k {
+        .Hq => Plan { size: 4, cost: 0.0, health: 4000.0, beds: 20.0, supply: 12.0, income: 1.5, ammo: 0.5, ammo_store: 300.0 },
+        .Bunkhouse => Plan { size: 2, cost: 60.0, health: 500.0, beds: 8.0, draw: 1.0 },
+        .Accounts => Plan { size: 2, cost: 120.0, health: 400.0, crew: 4.0, draw: 2.0, income: 1.3 },
+        .Generator => Plan { size: 2, cost: 90.0, health: 400.0, crew: 2.0, supply: 16.0 },
+        .Armory => Plan { size: 2, cost: 100.0, health: 500.0, crew: 4.0, draw: 3.0, ammo: 1.6, ammo_store: 200.0 },
+        .Wall => Plan { size: 1, cost: 5.0, health: 420.0 },
+        .Gate => Plan { size: 1, cost: 15.0, health: 420.0 },
+        .GunNest => Plan { size: 2, cost: 70.0, health: 450.0, crew: 2.0, range: 9.5, damage: 16.0, reload: 0.32, uses: 0.25 },
+        .FrostCannon => Plan { size: 2, cost: 110.0, health: 450.0, crew: 2.0, draw: 2.0, range: 7.0, damage: 5.0, reload: 0.5, splash: 2.4 },
+        .MortarPit => Plan { size: 2, cost: 180.0, health: 450.0, crew: 4.0, draw: 2.0, range: 20.0, min_range: 5.0, damage: 70.0, reload: 3.2, splash: 2.6, uses: 3.0 },
+        .TeslaTree => Plan { size: 2, cost: 240.0, health: 500.0, crew: 3.0, draw: 8.0, range: 8.5, damage: 45.0, reload: 1.3 },
+        .Floodlight => Plan { size: 1, cost: 30.0, health: 200.0, draw: 1.0, range: 8.0 },
+        .Sentry => Plan { size: 1, cost: 0.0, health: 300.0, range: 8.5, damage: 14.0, reload: 0.2 },
+    }
+}
+
+@derive(Copy, Hash)
+pub struct Building {
+    pub kind: Kind
+    /// Its north-west cell.
+    pub x: u64
+    pub y: u64
+    pub hp: f32
+    /// Seconds until it can fire again.
+    pub clock: f32 = 0.0
+    /// Where it points, in radians: 0 is east, a quarter turn is south.
+    pub aim: f32 = 0.0
+    /// Seconds since it last fired.
+    pub since: f32 = 99.0
+    /// Seconds since something bit it.
+    pub quiet: f32 = 99.0
+    pub age: f32 = 0.0
+    /// Seconds a sentry has left. Below zero means it stays.
+    pub left: f32 = -1.0
+    /// Seconds a gun stays frozen over and can't fire.
+    pub frost: f32 = 0.0
+    /// The step from which on a bite may be heard again.
+    pub gnawed: u64 = 0
+    /// False once it's gone. The slot may be used again.
+    pub up: bool = true
+}
+
+pub fn Building.mid_x(b: Building) -> f32 { b.x.to_f32() + b.kind.plan().size.to_f32() * 0.5 }
+pub fn Building.mid_y(b: Building) -> f32 { b.y.to_f32() + b.kind.plan().size.to_f32() * 0.5 }
+
+// ---- The people ----
+
+pub const HERO_COUNT: u64 = 15
+/// Legends come after everybody from the office.
+const FIRST_LEGEND: u64 = 11
+
+/// In the order of the select screen.
+@derive(Copy, Eq, Hash)
+pub enum Hero { Jake, Sadie, Dana, Jenny, Cortney, Megan, Ben, Hannah, Jesuscita, Lauren, Ali, JackFrost, Nutcracker, SaintNick, Krampus }
+
+const HEROES: [Hero; 15] = [
+    .Jake, .Sadie, .Dana, .Jenny, .Cortney, .Megan, .Ben, .Hannah, .Jesuscita, .Lauren, .Ali, .JackFrost, .Nutcracker, .SaintNick, .Krampus,
+]
+
+pub fn hero_at(i: u64) -> Hero { HEROES[i] }
+
+pub fn Hero.index(h: Hero) -> u64 {
+    for i in 0..HERO_COUNT { if HEROES[i] == h { return i } }
+    0
+}
+
+pub fn Hero.is_legend(h: Hero) -> bool { h.index() >= FIRST_LEGEND }
+
+/// Seconds between two uses of the ability.
+pub fn Hero.rest(h: Hero) -> f32 {
+    match h {
+        .Jake => 60.0,
+        .Sadie => 75.0,
+        .Dana => 32.0,
+        .Jenny => 55.0,
+        .Cortney => 45.0,
+        .Megan => 60.0,
+        .Ben => 65.0,
+        .Hannah => 60.0,
+        .Jesuscita | .Nutcracker => 75.0,
+        .Lauren | .JackFrost => 50.0,
+        .Ali | .SaintNick => 70.0,
+        .Krampus => 45.0,
+    }
+}
+
+/// Abilities that need a spot on the ground. The others happen where the hero stands.
+pub fn Hero.aims(h: Hero) -> bool { h == .Jenny || h == .Cortney || h == .Ben || h == .SaintNick }
+
+@derive(Copy, Eq, Hash)
+pub enum Role {
+    Lead(Hero),
+    /// A contractor. They stay with the hero they came with.
+    Mate(Mate),
+    /// Hired at HQ.
+    Guard,
+    /// Sent by Sadie. Leaves after a while.
+    Backup,
+}
+
+@derive(Copy, Hash)
+pub struct Unit {
+    /// Its own for as long as the game lasts. Its place in the list changes when somebody falls.
+    pub id: u32 = 0
+    /// The player it takes orders from.
+    pub owner: u64 = 0
+    pub role: Role
+    pub x: f32
+    pub y: f32
+    pub hp: f32
+    pub full: f32
+    pub dx: f32 = 0.0
+    pub dy: f32 = 0.0
+    pub heading: f32 = 0.0
+    /// Where it was told to go, and which of `Game.routes` leads there.
+    pub goal_x: f32 = 0.0
+    pub goal_y: f32 = 0.0
+    pub route: Option<u64> = .None
+    pub clock: f32 = 0.0
+    pub since: f32 = 99.0
+    /// Seconds a gun that warms up has been firing.
+    pub spin: f32 = 0.0
+    pub hurt: f32 = 0.0
+    /// The step from which on a bite may be heard again.
+    pub gnawed: u64 = 0
+    /// Seconds until a hero's ability is ready.
+    pub rest: f32 = 0.0
+    /// Seconds a backup has left. Below zero means they stay.
+    pub left: f32 = -1.0
+    /// Heroes and contractors are knocked out, never killed. They're back at dawn.
+    pub out: bool = false
+    /// Seconds since then.
+    pub down: f32 = 0.0
+}
+
+// ---- What flies, flashes and stains ----
+
+@derive(Copy, Eq, Hash)
+pub enum ShotKind {
+    Bullet, Shell, Frost, GiftBomb, Grenade,
+    /// A grenade that leaves three small ones.
+    Cluster,
+    /// Frozen, from a spitter.
+    Bile,
+}
+
+@derive(Copy, Hash)
+pub struct Shot {
+    pub kind: ShotKind
+    pub x: f32
+    pub y: f32
+    pub z: f32
+    pub to_x: f32
+    pub to_y: f32
+    /// Seconds flown, out of `flight`. A negative age is a shot that hasn't left yet.
+    pub age: f32
+    pub flight: f32
+    pub damage: f32
+    pub splash: f32
+    /// Who gets the credit when it lands.
+    pub by: Hand = Hand {}
+}
+
+@derive(Copy, Eq)
+pub enum Fx {
+    Muzzle, Boom, Zap, Frost, Gore, Dust, Mend, Rally, Freeze, Pulse, Flare, Cash, Collapse,
+    /// Santa's sleigh passing over, from (x, y) to (x2, y2).
+    Sleigh,
+    /// Light and fire from a hero, from (x, y) to (x2, y2).
+    Beam, Flame,
+}
+
+@derive(Copy)
+pub struct Effect {
+    pub kind: Fx
+    pub x: f32
+    pub y: f32
+    pub z: f32 = 0.0
+    pub x2: f32 = 0.0
+    pub y2: f32 = 0.0
+    /// Radius for blasts and pulses.
+    pub size: f32 = 1.0
+    pub age: f32 = 0.0
+    pub life: f32 = 0.5
+    /// Something else speaks for it.
+    pub quiet: bool = false
+}
+
+/// A mark the renderer burns into the snow once and keeps.
+@derive(Copy)
+pub struct Stain {
+    pub x: f32
+    pub y: f32
+    pub size: f32
+    /// 0 blood, 1 scorch.
+    pub kind: f32
+}
+
+@derive(Copy, Eq)
+pub enum Cue {
+    Shoot, Shell, Boom, Zap, Frost, Bite, Groan, Horn, Place, Sell, Deny, Collapse, Cash, Ability, Sleigh, Dawn, Dusk,
+    Hurt, Win, Lose, Click, LevelUp,
+    /// A Caroler, a bloater, a ram setting off, a boss that comes, and one that falls.
+    Shriek, Burst, Charge, Boss, BossDown,
+}
+
+// ---- Orders and answers ----
+
+@derive(Copy, Eq)
+pub enum Strike { GiftBomb, SleighRun }
+
+/// Why an order can't be carried out.
+@derive(Copy, Eq)
+pub enum Refusal {
+    NotPlaying, OffMap, Blocked, TooFar, NoCash, NoCrew, NoPower, NotReady, Locked, NobodyThere, ZombiesNear, CantSell, Full,
+    NotYours,
+}
+
+pub fn Refusal.index(r: Refusal) -> u64 {
+    match r {
+        .NotPlaying => 1,
+        .OffMap => 2,
+        .Blocked => 3,
+        .TooFar => 4,
+        .NoCash => 5,
+        .NoCrew => 6,
+        .NoPower => 7,
+        .NotReady => 8,
+        .Locked => 9,
+        .NobodyThere => 10,
+        .ZombiesNear => 11,
+        .CantSell => 12,
+        .Full => 13,
+        .NotYours => 14,
+    }
+}
+
+/// What's behind the doors of the advent calendar.
+@derive(Copy, Eq, Hash)
+pub enum Gift {
+    HotLoads, DoubleShifts, SteelPlate, LongBarrels, ClusterShells, YearEndBonus, SecretSanta, BunkBeds, DeepFreeze,
+    HighVoltage, FastSleigh, NightCrew,
+}
+
+pub const GIFT_COUNT: u64 = 12
+
+pub fn gift_at(i: u64) -> Gift {
+    match i {
+        0 => .HotLoads,
+        1 => .DoubleShifts,
+        2 => .SteelPlate,
+        3 => .LongBarrels,
+        4 => .ClusterShells,
+        5 => .YearEndBonus,
+        6 => .SecretSanta,
+        7 => .BunkBeds,
+        8 => .DeepFreeze,
+        9 => .HighVoltage,
+        10 => .FastSleigh,
+        _ => .NightCrew,
+    }
+}
+
+pub fn Gift.index(g: Gift) -> u64 {
+    match g {
+        .HotLoads => 0,
+        .DoubleShifts => 1,
+        .SteelPlate => 2,
+        .LongBarrels => 3,
+        .ClusterShells => 4,
+        .YearEndBonus => 5,
+        .SecretSanta => 6,
+        .BunkBeds => 7,
+        .DeepFreeze => 8,
+        .HighVoltage => 9,
+        .FastSleigh => 10,
+        .NightCrew => 11,
+    }
+}
+
+@derive(Copy, Eq, Hash)
+pub enum Screen {
+    /// The valley behind the title: a town that fights by itself.
+    Title,
+    Playing,
+    /// The morning after a night. Time stands still until everybody has picked their cards.
+    Leveling,
+    Lost,
+}
+
+/// A way to somewhere, for everyone at once: each cell knows its cheapest neighbour.
+@derive(Hash)
+pub struct Field {
+    /// Cost to the nearest goal. Huge where there's no way.
+    pub cost: Vec<f32> = []
+    /// 0 to 7 clockwise from east, 8 for "you're there", 255 for "no way".
+    pub turn: Vec<u8> = []
+}
+
+pub struct Game {
+    pub screen: Screen
+    pub seed: u64
+    /// The clock for pictures and sounds. It differs from one browser to the next, so no rule may use it.
+    pub wall: f32 = 0.0
+    /// How far the picture is into the next step, in seconds. For pictures only, like `wall`.
+    pub spare: f32 = 0.0
+    /// Steps since the start: the clock for rules.
+    pub ticks: u64 = 0
+
+    pub players: Vec<Player> = []
+    /// 0 easy, 1 medium, 2 hard, 3 nightmare, 4 all hands.
+    pub difficulty: u64 = 1
+    /// Seconds left to choose. Below zero means there's no hurry.
+    pub choice_left: f32 = -1.0
+
+    /// Nights held so far. The first day is 0.
+    pub day: u64 = 0
+    /// Seconds since dawn.
+    pub time: f32 = 0.0
+    pub side: Side = .North
+    /// How many come tonight.
+    pub tonight: u64 = 0
+    pub arrivals: Vec<Arrival> = []
+    pub gifts: Vec<Gift> = []
+
+    /// Kills give experience. `xp` is what counts towards the next level.
+    pub level: u64 = 1
+    pub xp: f32 = 0.0
+    /// Ranks that levels and bosses' crates have earned, for the picks of the next mornings.
+    pub owed: u64 = 0
+    /// How often each upgrade for the town was taken, by its index. Empty until the first one.
+    pub ranks: Vec<u64> = []
+
+    pub cash: f32 = 0.0
+    pub ammo: f32 = 0.0
+
+    /// CELLS long, row by row.
+    pub ground: Vec<Ground> = []
+    /// CELLS long: 0 for nothing, otherwise a building's index plus one.
+    pub sites: Vec<u16> = []
+    /// Goes up when the buildings change, so views know to redraw.
+    pub layout: u64 = 0
+    /// The swarm's field is out of date.
+    pub stale: bool = true
+    pub stale_for: f32 = 0.0
+    pub crates: Vec<Crate> = []
+    pub buildings: Vec<Building> = []
+
+    pub zombies: Vec<Zombie> = []
+    pub corpses: Vec<Corpse> = []
+    pub foes: Foes = Foes {}
+    pub lures: Vec<Lure> = []
+    /// The way into town, for the swarm.
+    pub hunt: Field = Field {}
+    /// Zombies by cell: those in cell c are herd[herd_at[c] .. herd_at[c + 1]].
+    pub herd_at: Vec<u32> = []
+    pub herd: Vec<u32> = []
+
+    pub units: Vec<Unit> = []
+    pub next_id: u32 = 1
+    pub routes: Vec<Field> = []
+
+    pub shots: Vec<Shot> = []
+    pub effects: Vec<Effect> = []
+    pub stains: Vec<Stain> = []
+    pub cues: Vec<Cue> = []
+    /// Sounds from a place that no effect stands for: a number the page knows, x, y and size.
+    pub calls: Vec<(f32, f32, f32, f32)> = []
+    /// Short lines for the player, oldest first. The page empties it.
+    pub news: Vec<str> = []
+
+    /// Seconds left of Jake's rally and of Hannah's bounty.
+    pub rally: f32 = 0.0
+    pub bounty: f32 = 0.0
+    pub boosts: Boosts = Boosts {}
+    pub bomb_rest: f32 = 0.0
+    pub sleigh_rest: f32 = 0.0
+
+    pub killed: u64 = 0
+    pub report: Report = Report {}
+    pub built: u64 = 0
+    pub lost_people: u64 = 0
+    pub shake: f32 = 0.0
+}
+
+pub fn cell(x: u64, y: u64) -> u64 { y * MAP + x }
+
+pub fn on_map(x: f32, y: f32) -> bool { x >= 0.0 && y >= 0.0 && x < MAP_F && y < MAP_F }
+
+/// The cell under a point. Points off the map count as the nearest edge.
+pub fn cell_at(x: f32, y: f32) -> u64 {
+    let cx = std.f32.clamp(x, 0.0, MAP_F - 0.01).to_u64()
+    let cy = std.f32.clamp(y, 0.0, MAP_F - 0.01).to_u64()
+    cell(cx, cy)
+}
+
+/// A number from 0 up to, not including, 1.
+pub fn Game.random(mut g: Game) -> f32 {
+    g.seed = g.seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+    (g.seed >> 40).to_f32() / 16777216.0
+}
+
+pub fn Game.has(g: Game, gift: Gift) -> bool { g.gifts.contains(gift) }
+
+/// Whether this person leads the defence tonight. Their always-on help counts even while they're out.
+pub fn Game.leads(g: Game, hero: Hero) -> bool {
+    for u in g.units { if u.role == .Lead(hero) { return true } }
+    false
+}

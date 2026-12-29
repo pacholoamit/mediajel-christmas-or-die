@@ -1,0 +1,322 @@
+namespace mediajel_christmas
+
+/// Guns, people and everything else of a step, not only the swarm's part.
+priv fn full_run(mut g: Game, steps: u64) {
+    for _ in 0..steps {
+        g.ticks += 1
+        g.refresh_hunt()
+        g.sort_herd()
+        g.step_horde()
+        g.step_guns()
+        g.bury()
+    }
+}
+
+priv fn count_kind(g: Game, breed: Breed) -> u64 { g.zombies.count({ z => z.breed == breed }) }
+
+/// A line of walls from north to south at x, right across the valley's open part.
+priv fn wall_line(mut g: Game, x: u64) {
+    for y in 40..90 { let _ = g.raise(.Wall, x, y) }
+}
+
+// ---- Bloater ----
+
+test "a bloater bursts when it drops and hurts everything within two and a half cells" {
+    let g = swarm_plain()
+    let wall = g.raise(.Wall, 41, 40)
+    let far = g.raise(.Wall, 46, 40)
+    g.add_zombie(.Bloater, 40.0, 40.0, .Walking)
+    g.add_zombie(.Shambler, 41.5, 41.5, .Walking)
+    g.add_zombie(.Shambler, 44.5, 40.5, .Walking)
+    swarm_person(mut g, 39.0, 40.0)
+    g.sort_herd()
+    g.wound(0, 9999.0)
+    g.bury()
+    assert g.zombies.len() == 1 && g.zombies[0].x > 44.0
+    assert g.zombies[0].hp == g.zombies[0].full
+    assert g.buildings[wall].hp < 420.0 && g.buildings[far].hp == 420.0
+    assert g.units[0].hp < 60.0
+    assert g.killed == 2
+}
+
+test "one bursting bloater sets off the next, and each bursts once" {
+    let g = swarm_plain()
+    for i in 0..6 { g.add_zombie(.Bloater, 40.0 + i.to_f32() * 1.8, 40.0, .Walking) }
+    for z in mut g.zombies { z.hp = 50.0 }
+    let wall = g.raise(.Wall, 49, 41)
+    g.sort_herd()
+    g.wound(0, 9999.0)
+    g.bury()
+    assert g.zombies.is_empty() && g.killed == 6
+    let hp = g.buildings[wall].hp
+    assert hp < 420.0
+    g.bury()
+    assert g.buildings[wall].hp == hp
+}
+
+// ---- Spitter ----
+
+test "a spitter stops outside the wall and hits the gun behind it" {
+    let g = swarm_town()
+    wall_line(mut g, 74)
+    let nest = g.raise(.GunNest, 71, 63)
+    g.buildings[nest].clock = 9999.0
+    g.add_zombie(.Spitter, 92.0, 64.0, .Walking)
+    full_run(mut g, 600)
+    assert g.zombies[0].x > 77.0 && g.zombies[0].x < 80.0
+    assert g.buildings[nest].hp < 450.0
+    for b in g.buildings { if b.kind == .Wall { assert b.hp == 420.0 } }
+}
+
+test "a spitter hits people too, and walks on once nothing is in reach" {
+    let g = swarm_town()
+    swarm_person(mut g, 90.0, 64.0)
+    g.add_zombie(.Spitter, 95.0, 64.0, .Walking)
+    full_run(mut g, 90)
+    assert g.units[0].hp < 60.0
+    let x = g.zombies[0].x
+    g.units[0].x = 20.0
+    full_run(mut g, 300)
+    assert g.zombies[0].x < x - 5.0
+}
+
+// ---- Caroler ----
+
+test "a caroler near town makes those within seven cells 40% faster, for as long as it lives" {
+    let g = swarm_town()
+    g.add_zombie(.Shambler, 73.0, 60.0, .Walking)
+    g.add_zombie(.Shambler, 73.0, 80.0, .Walking)
+    for z in mut g.zombies { z.luck = 0.5 }
+    g.add_zombie(.Caroler, 74.5, 60.0, .Walking)
+    full_run(mut g, 60)
+    let near = std.f32.hypot(g.zombies[0].dx, g.zombies[0].dy)
+    let far = std.f32.hypot(g.zombies[1].dx, g.zombies[1].dy)
+    assert (near / far - 1.4).abs() < 0.03
+    g.wound(2, 9999.0)
+    full_run(mut g, 200)
+    assert g.zombies[0].rage == 0.0
+}
+
+test "on the march a caroler keeps quiet, unless it meets somebody" {
+    let g = swarm_town()
+    g.add_zombie(.Shambler, 100.0, 60.0, .Walking)
+    g.add_zombie(.Caroler, 101.5, 60.0, .Walking)
+    full_run(mut g, 120)
+    assert g.zombies[0].rage == 0.0
+    let z = g.zombies[1]
+    g.add_unit(.Guard, z.x, z.y + 8.0, 0)
+    full_run(mut g, 120)
+    assert g.zombies[0].rage > 0.0
+}
+
+// ---- Riot Santa ----
+
+test "the shield stops seven tenths of a bullet from the front, and nothing else" {
+    let g = swarm_plain()
+    g.add_zombie(.RiotSanta, 60.0, 60.0, .Walking)
+    g.zombies[0].heading = 0.0
+    let full = g.zombies[0].hp
+    g.shoot(0, 10.0, 70.0, 61.0)
+    assert (full - g.zombies[0].hp - 3.0).abs() < 0.01
+    g.zombies[0].hp = full
+    for (x, y) in [(60.0f32, 70.0f32), (60.0, 50.0), (50.0, 60.0)] {
+        g.shoot(0, 10.0, x, y)
+        assert (full - g.zombies[0].hp - 10.0).abs() < 0.01
+        g.zombies[0].hp = full
+    }
+    for harm in [Harm.Blast, Harm.Frost, Harm.Shock, Harm.Fire] {
+        g.wound(0, 10.0, harm)
+        assert (full - g.zombies[0].hp - 10.0).abs() < 0.01
+        g.zombies[0].hp = full
+    }
+    g.add_zombie(.Shambler, 60.0, 64.0, .Walking)
+    g.zombies[1].heading = 0.0
+    g.shoot(1, 10.0, 70.0, 64.0)
+    assert g.zombies[1].hp == 32.0
+}
+
+test "a gun nest needs far longer for a riot santa than for a bare one" {
+    let shots: Vec<u64> = []
+    for breed in [Breed.RiotSanta, Breed.Turned] {
+        let g = swarm_town()
+        g.ammo = 1000.0
+        let _ = g.raise(.GunNest, 70, 63)
+        let _ = g.raise(.Bunkhouse, 70, 68)
+        g.add_zombie(breed, 79.0, 64.0, .Walking)
+        g.zombies[0].hp = 240.0
+        g.zombies[0].cold = 99.0
+        let n: u64 = 0
+        while g.zombies.len() > 0 && n < 3000 {
+            full_run(mut g, 1)
+            n += 1
+        }
+        shots.push(n)
+    }
+    assert shots[0] > shots[1] * 2
+}
+
+// ---- Ram ----
+
+test "a ram runs at a wall in a straight line, hits it hard, and stands there dazed" {
+    let g = swarm_town()
+    wall_line(mut g, 74)
+    g.add_zombie(.Ram, 95.0, 64.0, .Walking)
+    g.zombies[0].luck = 0.5
+    let ran = false
+    let hit = false
+    for _ in 0..900 {
+        full_run(mut g, 1)
+        let z = g.zombies[0]
+        if z.act == .Charging {
+            ran = true
+            assert z.dx < -0.15 || z.dx == 0.0
+            assert z.dy.abs() < 0.12
+        }
+        if !hit && g.buildings.any({ b => b.kind == .Wall && b.hp < 420.0 }) {
+            hit = true
+            let least: f32 = 420.0
+            for b in g.buildings { if b.kind == .Wall { least = std.f32.min(least, b.hp) } }
+            assert least < 200.0
+            assert z.stun > 1.5
+            break
+        }
+    }
+    assert ran && hit
+}
+
+test "frost takes the force out of a ram" {
+    let left: Vec<f32> = []
+    for cold in [0.0f32, 99.0f32] {
+        let g = swarm_town()
+        wall_line(mut g, 74)
+        g.add_zombie(.Ram, 82.0, 64.0, .Walking)
+        g.zombies[0].cold = cold
+        while !g.buildings.any({ b => b.kind == .Wall && b.hp < 420.0 }) { full_run(mut g, 1) }
+        let least: f32 = 420.0
+        for b in g.buildings { if b.kind == .Wall { least = std.f32.min(least, b.hp) } }
+        left.push(least)
+    }
+    assert left[1] > left[0] + 100.0
+}
+
+test "rock in the way stops a ram, and it's never inside anything" {
+    let g = swarm_town()
+    wall_line(mut g, 74)
+    for y in 60..68 { g.ground[cell(80, y)] = .Rock }
+    for i in 0..20 { g.add_zombie(.Ram, 90.0 + (i % 5).to_f32(), 58.0 + (i / 5).to_f32() * 3.0, .Walking) }
+    for _ in 0..1200 {
+        full_run(mut g, 1)
+        assert swarm_misplaced(g) == 0
+    }
+}
+
+// ---- Tunneler ----
+
+test "a tunneler goes under the first wall and comes up behind it" {
+    let g = swarm_town()
+    swarm_ring(mut g, 48, 79, NO_GAP)
+    swarm_ring(mut g, 56, 71, NO_GAP)
+    g.add_zombie(.Tunneler, 90.0, 64.0, .Walking)
+    let under = false
+    for _ in 0..900 {
+        full_run(mut g, 1)
+        let z = g.zombies[0]
+        if z.act == .Under {
+            under = true
+            let hp = z.hp
+            g.wound(0, 50.0)
+            assert g.zombies[0].hp == hp
+            assert g.nearest_zombie(z.x, z.y, 0.0, 9.0) is .None
+        }
+        if z.act == .Spent { break }
+    }
+    assert under
+    let z = g.zombies[0]
+    assert z.x < 79.0 && z.x > 76.0
+    assert swarm_misplaced(g) == 0
+    for b in g.buildings { if b.kind == .Wall { assert b.hp == 420.0 } }
+    // Only the first: at the second it bites like everyone else.
+    full_run(mut g, 300)
+    assert g.zombies[0].act == .Spent && g.zombies[0].x > 71.9
+    assert g.buildings.any({ b => b.kind == .Wall && b.hp < 420.0 })
+}
+
+test "wherever tunnelers dive, they come up on free ground" (seed: u64) {
+    let g = swarm_town()
+    g.seed = seed * 77 + 1
+    swarm_ring(mut g, 54, 73, NO_GAP)
+    for _ in 0..60 {
+        let x = 55.0 + g.random() * 16.9
+        let y = 55.0 + g.random() * 16.9
+        let site = cell(x.to_u64(), y.to_u64())
+        if [site, site + 1, site + MAP, site + MAP + 1].all({ c => g.sites[c] == 0 }) { let _ = g.raise(.Bunkhouse, x.to_u64(), y.to_u64()) }
+    }
+    for b in mut g.buildings { b.hp = 1.0e9 }
+    for _ in 0..80 {
+        let angle = g.random() * std.f32.TAU
+        g.add_zombie(.Tunneler, 64.0 + angle.cos() * 24.0, 64.0 + angle.sin() * 24.0, .Walking)
+    }
+    full_run(mut g, 1500)
+    for z in g.zombies {
+        assert z.act == .Spent
+        assert !g.ground[cell_at(z.x, z.y)].blocks() && g.sites[cell_at(z.x, z.y)] == 0
+        assert z.x > 54.0 && z.x < 74.0 && z.y > 54.0 && z.y < 74.0
+    }
+}
+
+// ---- Grave Elf ----
+
+test "a grave elf gets five bodies within six cells up again" {
+    let g = swarm_town()
+    for i in 0..12 { g.add_zombie(.Shambler, 98.0 + (i % 4).to_f32(), 62.0 + (i / 4).to_f32(), .Walking) }
+    g.add_zombie(.Shambler, 110.0, 64.0, .Walking)
+    for i in 0..13 { g.wound(i, 9999.0) }
+    g.sort_herd()
+    g.bury()
+    assert g.corpses.len() == 13
+    g.add_zombie(.GraveElf, 99.0, 64.0, .Walking)
+    let before = g.killed
+    full_run(mut g, 90)
+    assert count_kind(g, .Shambler) == 5 && g.corpses.len() == 8
+    full_run(mut g, 200)
+    assert count_kind(g, .Shambler) == 10
+    // The one farther off stays down, and nobody is counted twice.
+    full_run(mut g, 400)
+    assert count_kind(g, .Shambler) == 12 && g.corpses.len() == 1
+    assert g.killed == before
+}
+
+test "a blast on the bodies leaves a grave elf nothing to raise" {
+    let g = swarm_town()
+    for i in 0..6 { g.add_zombie(.Shambler, 98.0 + i.to_f32() * 0.5, 62.0, .Walking) }
+    for i in 0..6 { g.wound(i, 9999.0) }
+    g.sort_herd()
+    g.bury()
+    g.blast(99.0, 62.0, 3.0, 50.0)
+    g.add_zombie(.GraveElf, 100.0, 65.0, .Walking)
+    full_run(mut g, 200)
+    assert count_kind(g, .Shambler) == 0
+}
+
+// ---- All of them ----
+
+test "a mixed crowd of all kinds takes the town, and nobody ends up inside anything" (seed: u64) {
+    let g = swarm_town()
+    g.seed = seed * 991 + 17
+    swarm_ring(mut g, 54, 73, NO_GAP)
+    for i in 0..160 {
+        let breed = breed_at(i % 12)
+        if breed.is_boss() { continue }
+        let angle = g.random() * std.f32.TAU
+        g.add_zombie(breed, 64.0 + angle.cos() * 26.0, 64.0 + angle.sin() * 26.0, .Walking)
+    }
+    for _ in 0..3000 {
+        full_run(mut g, 1)
+        if g.screen == .Lost { break }
+    }
+    assert g.screen == .Lost
+    for z in g.zombies {
+        assert z.act == .Under || g.stands_on(cell_at(z.x, z.y))
+        assert z.hp > 0.0 && on_map(z.x, z.y)
+    }
+}
