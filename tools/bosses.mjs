@@ -21,11 +21,12 @@ const sweep = (name, local, t) => {
   if (name === 'Chest') local.q = turned(local.q, [1, 0, 0], 0.1)
 }
 
+const isGory = (p) => p[0] > 0.06 && noise(p, 2.2) + between(p[1], 0.3, 0.62) * 0.3 > 0.6
 /** Rolled-up sleeves, and an apron that has seen a long night. */
 function butcherCloth(region, p) {
   if (region === 'coat' && Math.abs(p[2]) > 0.21) return 'skin'
   if (region !== 'apron' && !boss.isBib(p)) return region
-  return p[0] > 0.06 && noise(p, 2.2) + between(p[1], 0.3, 0.62) * 0.3 > 0.6 ? 'gore' : 'apron'
+  return isGory(p) ? 'gore' : 'apron'
 }
 
 const BOSSES = {
@@ -43,7 +44,7 @@ const BOSSES = {
   },
   choir_queen: {
     parts: [parts(WOMEN('punk'), /Body|Legs|Feet/), parts(MEN('business'), /Head/)], bald: true, shape: boss.wail, scale: 2.25, faces: 300, tear: 0, glow: 255,
-    ink: { skin: 0xb9b2bd, coat: 0xd8d0c0, vest: 0xd8d0c0, shirt: 0xd8d0c0, trousers: 0x3a3440, gown: 0xd8d0c0, hem: 0x5c0f14, stole: 0x5a3478, hands: 0xa9a2ad },
+    ink: { skin: 0xb9b2bd, coat: 0xd8d0c0, vest: 0xd8d0c0, shirt: 0xd8d0c0, trousers: 0x3a3440, gown: 0x5b3474, hem: 0x5c0f14, stole: 0xd8c9a0, hands: 0xa9a2ad },
     skirt: { top: 0.64, bottom: 0.015, wide: [0.085, 0.09], flare: [0.31, 0.26], region: 'gown', seg: 12, rows: 4 }, mark: (region, p) => (region !== 'gown' ? region : p[1] < 0.13 ? 'hem' : p[0] > 0.05 && Math.abs(p[2]) < 0.05 ? 'stole' : region),
     gear: [['Head', boss.queenHead], ['Head', boss.candleCrown], ['Chest', boss.organPipes]],
     // She doesn't walk, she glides

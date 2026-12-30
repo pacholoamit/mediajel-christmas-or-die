@@ -211,3 +211,48 @@ test "drones, marks and mines are drawn, and a skill has a circle under the poin
     s.view.draw(s.game)
     assert s.view.sprites.len() > more
 }
+
+test "a copy of somebody else's game can be handed to another player, and the game itself stays as it is" {
+    // The server's: it runs the steps and never asks for pictures or sounds.
+    let s = Stage.new(3)
+    let same = Stage.new(3)
+    s.start(3, crew_of([.Dana, .Ben]), 0)
+    same.start(3, crew_of([.Dana, .Ben]), 0)
+    let ground: Vec<u8> = Vec.filled(CELLS * 4, 0)
+    let light: Vec<u8> = Vec.filled(CELLS * 3, 0)
+    let grid: Vec<u8> = Vec.filled(CELLS, 0)
+    for _ in 0..300u64 {
+        s.tick()
+        same.tick()
+    }
+    s.game.cues.push(.Win)
+    s.tick()
+    same.tick()
+    s.select_hero()
+    s.view.inspect = .Some(0)
+    let _ = s.view.write_ground(s.game, mut ground)
+    let _ = s.view.write_light(s.game, mut light)
+    let _ = s.view.write_buildable(s.game, mut grid)
+    s.game.call(20, 1.0, 1.0)
+    s.stains.push(Stain { x: 1.0, y: 2.0, size: 1.0, kind: 0.0 })
+    assert s.view.picked == [s.game.units[0].id] && s.cues.contains(.Win)
+    assert s.view.write_light(s.game, mut light) == 0 && s.view.write_buildable(s.game, mut grid) == 0
+    let before = s.game.fingerprint()
+
+    // Nobody like that plays.
+    assert !s.hand_to(2) && s.view.me == 0 && s.view.picked.len() == 1
+
+    assert s.hand_to(1)
+    assert s.game.fingerprint() == before && before == same.game.fingerprint()
+    assert s.view.me == 1 && s.view.picked.is_empty() && s.view.inspect is .None
+    assert s.stains.is_empty() && s.take_heard().is_empty() && s.cues.is_empty() && s.tones.is_empty()
+    assert s.view.write_ground(s.game, mut ground) == 1
+    assert s.view.write_light(s.game, mut light) == 1 && s.view.write_buildable(s.game, mut grid) == 1
+    s.select_hero()
+    assert s.view.picked == [s.game.units[s.game.lead_of(1) ?? 9].id]
+    for _ in 0..300u64 {
+        s.tick()
+        same.tick()
+    }
+    assert s.game.fingerprint() == same.game.fingerprint()
+}

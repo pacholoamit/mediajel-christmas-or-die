@@ -1,6 +1,12 @@
 /// What the special zombies do besides walking and biting. Numbers to tune are at the top.
 namespace mediajel_christmas
 
+/// What the page calls the sounds of the kinds.
+const HEARD_SPIT: u64 = 41
+const HEARD_GLANCE: u64 = 43
+const HEARD_DIG: u64 = 45
+const HEARD_RAISE: u64 = 46
+
 const BURST_REACH: f32 = 2.5
 /// What a bloater's burst does to zombies, to people and to buildings.
 const BURST_ZOMBIES: f32 = 90.0
@@ -120,6 +126,7 @@ priv fn Game.spit(mut g: Game, i: u64) -> bool {
         g.zombies[i].act = .Busy
         g.zombies[i].clock = SPIT_EVERY
         g.zombies[i].heading = std.f32.atan2(y - z.y, x - z.x)
+        g.call(HEARD_SPIT, z.x, z.y)
         g.shots.push(Shot { kind: .Bile, x: z.x, y: z.y, z: 0.9, to_x: x, to_y: y, age: 0.0, flight: SPIT_FLIGHT, damage: SPIT_DAMAGE, splash: 0.9 })
     }
     if g.zombies[i].act != .Busy { return false }
@@ -286,6 +293,7 @@ priv fn Game.surface(mut g: Game, i: u64) {
     g.zombies[i].y = y
     g.zombies[i].act = .Spent
     g.effects.push(Effect { kind: .Dust, x, y, size: 1.4, life: 0.8 })
+    g.call(HEARD_DIG, x, y)
 }
 
 // ---- Grave Elf ----
@@ -299,6 +307,7 @@ priv fn Game.raise_dead(mut g: Game, i: u64) -> bool {
         if raised > 0 {
             g.effects.push(Effect { kind: .Pulse, x: z.x, y: z.y, size: RAISE_REACH * 0.6, life: 0.8 })
             cue_once(mut g, .Groan)
+            g.call(HEARD_RAISE, z.x, z.y)
         }
     }
     // It stays where the bodies are.

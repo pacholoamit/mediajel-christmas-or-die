@@ -1,7 +1,7 @@
 // The special dead, each told apart by its shape first and its colour second. Bodies: Quaternius (CC0).
 import { turned } from './lib/actor.mjs'
 import { build, hands, moves, shriek, throwing } from './lib/dead.mjs'
-import { MEN, SHAMBLE, dear, eyes, grope, grow, hunch, lunge, paint, parts, santaHat, wave } from './lib/rot.mjs'
+import { MEN, grope, hunch, lunge, parts, santaHat, wave } from './lib/rot.mjs'
 import * as kind from './models/kinds.mjs'
 
 const waddle = (name, local, t) => {

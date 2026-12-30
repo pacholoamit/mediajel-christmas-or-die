@@ -77,8 +77,8 @@ test "the first of them are at the edge of town ten to fifteen seconds after dus
 
 test "from every side, and just as punctually to a large walled town" {
     for side in 0..4 {
-        let g = eve_of(10, 3 + side)
-        assert g.night(10).sides() == 4
+        let g = eve_of(11, 3 + side)
+        assert g.night(11).sides() == 4
         for i in 0..29 {
             for (x, y) in [(49u64 + i, 49u64), (49u64 + i, 78u64), (49u64, 49u64 + i), (78u64, 49u64 + i)] { if g.sites[cell(x, y)] == 0 { let _ = g.raise(.Wall, x, y) } }
         }

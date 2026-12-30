@@ -78,7 +78,7 @@ pub fn Breed.body(b: Breed) -> Body {
         .Shambler => Body { health: 42.0, speed: 1.5, bite: 9.0, radius: 0.32 },
         .Runner => Body { health: 28.0, speed: 3.3, bite: 7.0, radius: 0.3 },
         .Brute => Body { health: 520.0, speed: 1.15, bite: 45.0, radius: 0.6, lesson: 8.0 },
-        .Krampus => Body { health: 10000.0, speed: 0.95, bite: 160.0, radius: 1.3, lesson: 60.0 },
+        .Krampus => Body { health: 14000.0, speed: 0.95, bite: 160.0, radius: 1.3, lesson: 60.0 },
         .Turned => Body { health: 50.0, speed: 1.9, bite: 9.0, radius: 0.32 },
         .Bloater => Body { health: 170.0, speed: 0.9, bite: 12.0, radius: 0.55, lesson: 3.0 },
         .Spitter => Body { health: 55.0, speed: 1.35, bite: 6.0, radius: 0.32, lesson: 2.0 },
@@ -87,9 +87,9 @@ pub fn Breed.body(b: Breed) -> Body {
         .Ram => Body { health: 190.0, speed: 1.6, bite: 14.0, radius: 0.5, lesson: 4.0 },
         .Tunneler => Body { health: 110.0, speed: 1.3, bite: 14.0, radius: 0.34, lesson: 3.0 },
         .GraveElf => Body { health: 100.0, speed: 1.3, bite: 6.0, radius: 0.28, lesson: 5.0 },
-        .Butcher => Body { health: 7000.0, speed: 1.25, bite: 130.0, radius: 1.0, lesson: 60.0 },
-        .Reindeer => Body { health: 1500.0, speed: 9.0, bite: 90.0, radius: 0.7, lesson: 10.0 },
-        .Colossus => Body { health: 9000.0, speed: 0.7, bite: 260.0, radius: 1.7, lesson: 60.0 },
+        .Butcher => Body { health: 10000.0, speed: 1.25, bite: 130.0, radius: 1.0, lesson: 60.0 },
+        .Reindeer => Body { health: 3500.0, speed: 9.0, bite: 90.0, radius: 0.7, lesson: 10.0 },
+        .Colossus => Body { health: 5000.0, speed: 0.7, bite: 260.0, radius: 1.7, lesson: 60.0 },
         .ChoirQueen => Body { health: 11000.0, speed: 0.95, bite: 40.0, radius: 0.8, lesson: 60.0 },
     }
 }
@@ -200,7 +200,7 @@ pub struct Foes {
     /// Kinds that have come so far, and bosses in the valley now, one bit for each.
     pub met: u64 = 0
     pub here: u64 = 0
-    /// Health and speed of whoever comes now, next to its body, and the health of a boss next to that.
+    /// Health and speed of whoever comes now, next to its body, and the health of a boss next to its own.
     pub health: f32 = 1.0
     pub pace: f32 = 1.0
     pub rank: f32 = 1.0

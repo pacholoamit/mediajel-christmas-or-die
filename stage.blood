@@ -45,6 +45,18 @@ pub fn Stage.start(mut s: Stage, seed: u64, move players: Vec<Player>, me: u64, 
     s.settle()
 }
 
+/// Hands a game that's going on to another player's page, such as a copy of the server's. The game itself stays as it is.
+/// Answers false when nobody like that plays: then nothing happens.
+pub fn Stage.hand_to(mut s: Stage, me: u64) -> bool {
+    if me >= s.game.players.len() { return false }
+    s.view.me = me
+    s.settle()
+    // Nobody fetched these where the copy comes from. All at once they'd be a bang.
+    s.cues.clear()
+    s.tones.clear()
+    true
+}
+
 priv fn Stage.settle(mut s: Stage) {
     s.view.forget()
     s.stains.clear()

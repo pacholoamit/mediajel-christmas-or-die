@@ -3,7 +3,7 @@
 import { join } from 'node:path'
 import { Actor } from './lib/actor.mjs'
 import { LAYER } from './lib/geo.mjs'
-import { BLOOD, HANDS, MEN, RAISED, SHAMBLE, SPRINT, STOMP, WOMEN, bulk, dear, dress, eyes, grope, grow, hunch, noise, paint, parts, santaHat } from './lib/rot.mjs'
+import { BLOOD, HANDS, MEN, RAISED, SHAMBLE, SPRINT, STOMP, WOMEN, bulk, dear, dress, glowingEyes, grope, grow, hunch, noise, paint, parts, santaHat } from './lib/rot.mjs'
 import { krampusGear, reshapeKrampus } from './models/krampus.mjs'
 
 const REACHING = SHAMBLE.with(1, { ...SHAMBLE[1], ...grope({ out: 0.25, drop: -0.03, apart: 0.04, sway: 0.035, lag: 0.55 }) })
@@ -39,7 +39,7 @@ function build(downloads, z) {
   const actor = new Actor({ scale })
   for (const [file, pick] of z.parts) actor.take(join(downloads, file), (p) => (z.bald && p.material === 'Hair' ? null : pick(p)))
   if (z.bulk) bulk(actor)
-  const gear = [['Head', eyes(z.glow, z.bulk && RAISED)], ...(z.gear ?? [])]
+  const gear = [['Head', glowingEyes(z.glow, z.bulk && RAISED)], ...(z.gear ?? [])]
   actor.puff((bone) => (bone === 'Head' ? 0 : z.puff)).thin(z.faces ?? (z.gear ? 620 : 690), { dear })
   for (const [bone, draw] of gear) actor.wear(bone, draw)
   actor.finish({ paint: paint(z.ink, z.tear), lower: [{ target: z.gear ? 160 : 210, options: { dear, loose: true, border: 1 } }], shade: 0.6 })
@@ -76,6 +76,7 @@ function krampus(downloads) {
     lower: [],
     shade: 0.55,
   })
-  const clips = STOMP(1.05).map((c) => (c.frames ? { ...c, frames: Math.min(c.frames, 9 - (c.once ? 0 : 1)) } : c))
+  // It never stands about, so standing borrows the walk
+  const clips = STOMP(1.05).with(0, { same: 1, seconds: 2.4 }).map((c) => (c.frames ? { ...c, frames: Math.min(c.frames, 9 - (c.once ? 0 : 1)) } : c))
   return grow(actor.bake(clips), 3.2 / 1.1)
 }

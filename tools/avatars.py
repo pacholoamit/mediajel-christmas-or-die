@@ -1,7 +1,8 @@
 """Draws the 8-bit avatars of the character screen into web/photos: python3 -I tools/avatars.py [folder]
 
 Every picture is 64 by 64 cells in one palette. Shapes are given in cells, light comes from the upper left.
-No photo is read: the drawings below are all there is.
+No photo is read: the drawings below are all there is. Heroes 0 to 7 are drawn after their headshots, 9 and 10 and the contractors
+after their profile pictures. 8 is neutral until there is one, 11 to 14 are the legends.
 """
 import pathlib
 import sys
@@ -18,7 +19,9 @@ PALETTE = {
     "y": "ffc94d", "Y": "ffefb0", "d": "6d1119", "D": "c2242b", "e": "173a2c", "E": "3c8a53",
     "t": "1f4457", "T": "4b8ba0", "i": "a5dbe6",
     # skin, from line to light, and lips
-    "1": "54291f", "2": "93573f", "3": "bd7f61", "4": "d9a07f", "5": "ecbf9f", "6": "fadfc6", "l": "b4524c",
+    "1": "54291f", "2": "93573f", "3": "bd7f61", "4": "d9a07f", "5": "ecbf9f", "6": "fadfc6", "l": "b4524c", "7": "e3b08f", "8": "cb9070",
+    # navy, blue and lilac cloth
+    "M": "1c2740", "v": "2b3d63", "V": "44659a", "L": "857f9f",
     # hair
     "b": "5e432d", "c": "8d6b45", "C": "bd9860", "B": "e5cd93",
 }
@@ -77,6 +80,11 @@ class Picture:
         cells = self.area(points)
         return self.paint(cells if within is None else cells & within, colour)
 
+    def facet(self, points, colour, within=None):
+        """A shape with straight edges."""
+        cells = inside([(x + self.dx, y + self.dy) for x, y in points])
+        return self.paint(cells if within is None else cells & within, colour)
+
     def strand(self, points, colour, within=None):
         path = smooth([(x + self.dx, y + self.dy) for x, y in points], False)
         cells = set()
@@ -96,10 +104,11 @@ class Picture:
                 if colour != ".":
                     self.cells[(x + i + self.dx, y + j + self.dy)] = colour
 
-    def eyes(self, left, right, y, iris, lashes=False):
+    def eyes(self, left, right, y, iris, lashes=False, white="w", under="3"):
         """A pair of eyes on one row, both looking the same way. `left` and `right` are where the whites begin."""
+        shade = "s" if white == "w" else white
         for x, outer in ((left, 0), (right, 5)):
-            self.stamp(x, y, "kkkk", f"w{iris}kw", f"s{iris}{iris}s", ".33.")
+            self.stamp(x, y, "kkkk", f"{white}{iris}k{white}", f"{shade}{iris}{iris}{shade}", f".{under * 2}.")
             if lashes:
                 self.stamp(x - 1, y, *(("k", "k") if outer == 0 else (".....k", ".....k")))
 
@@ -363,14 +372,850 @@ def hannah(p):
     p.ring(face | ear | neck, "1", hair | back)
 
 
-CREW = [(jake, 0, 0), (sadie, -4, 1), (dana, 0, 1), (jenny, 0, 1), (cortney, 0, 1), (megan, 0, 0), (ben, -1, 0), (hannah, -1, 1)]
+# ---- Heroes without a photo: hood, scarf and goggles, nothing of the person to see ----
+
+LENS = (
+    "...kkkkk...", ".kkhhhhgkk.", ".khhyyyOgk.", "khhyYYyOOgk", "khyYYyOOOgk", "khyyyOOOogk", "kgOOOOOOogk", "kgOOOOOoogk", ".kgOOoooggk", ".kkggggggk.", "...kkkkk...",
+)
 
 
-# ---- Backgrounds ----
+def hooded(p, coat, scarf):
+    """`coat` and `scarf` are colours from dark to light: four for the coat, three for the scarf."""
+    dark, cloth, light, shine = coat
+    body = p.shape([(3, 70), (5, 58), (11, 52), (21, 47.5), (44, 47.5), (54, 52), (60, 58), (62, 70)], cloth)
+    p.shape([(45, 46), (56, 52), (64, 70), (47, 70), (49, 58)], dark, body)
+    p.shape([(8, 55), (13, 52), (20, 49.5), (18, 53), (12, 56)], light, body)
+    p.strands(dark, body, [(5, 61), (13, 59), (22, 60)], [(33, 56), (32.5, 64)], [(15, 60), (16, 64)])
+    hood = p.shape([(32.5, 3.6), (24, 5), (17.4, 10.6), (14, 20), (14, 31), (16.6, 41), (22, 49), (43, 49), (48.4, 41), (51, 31), (51, 20), (47.6, 10.6), (41, 5)], cloth)
+    p.shape([(40, 3), (52, 10), (54, 36), (44, 51), (43, 44), (48, 32), (47.4, 18)], dark, hood)
+    p.shape([(30, 4.6), (22, 7.6), (17, 15), (16, 25), (18.4, 20), (22, 12.6), (28, 8)], light, hood)
+    p.strands(shine, hood, [(27, 6), (21.6, 9.6), (18, 16)])
+    p.strands(dark, hood, [(33, 4), (32.6, 9)], [(16, 34), (18.6, 42)])
+    fur = p.shape([(32.5, 8.6), (25, 10.4), (19.6, 17), (18, 27), (19.6, 38), (25, 46), (32.5, 48.6), (40, 46), (45.4, 38), (47, 27), (45.4, 17), (40, 10.4)], "s")
+    p.shape([(38, 8), (48, 16), (49, 36), (38, 50), (43, 38), (43.6, 22)], "h", fur)
+    p.strands("w", fur, [(30, 10), (24.6, 12.6), (21, 19), (19.8, 27)])
+    p.paint({(x, y) for x, y in fur - moved(fur, 1, 1) if (x + 2 * y) % 5 == 0}, "w")
+    p.paint({(x, y) for x, y in fur if (3 * x + 5 * y) % 13 == 0}, "h")
+    p.ring(fur, dark, hood)
+    p.shape([(32.5, 12.4), (26.6, 14), (22.8, 19.6), (21.8, 28), (23.4, 38), (28, 44), (37, 44), (41.6, 38), (43.2, 28), (42.2, 19.6), (38.4, 14)], "n")
+    deep, wool, warm = scarf
+    cap = p.shape([(32.5, 12.6), (27, 14.2), (23.4, 19), (22.4, 26), (42.6, 26), (41.6, 19), (38, 14.2)], wool)
+    p.paint({(x, y) for x, y in cap if x % 3 == 0 or x > 39}, deep)
+    p.ring(cap, "k", fur)
+    wrap = p.shape([(22, 32.4), (27, 31), (32.5, 32), (38, 31), (43, 32.4), (43.8, 38), (42, 43), (46.4, 46), (46.4, 51), (40, 54.6), (32.5, 55.6), (25, 54.6), (18.6, 51), (18.6, 46), (23, 43), (21.2, 38)], wool)
+    end = p.shape([(20.4, 51), (28, 53), (28.4, 66), (28.4, 66), (20, 66), (20, 66)], wool)
+    p.shape([(40, 30), (45, 34), (43, 43), (48, 48), (42, 56), (34, 57), (41, 50), (39, 42), (40.6, 37)], deep, wrap)
+    p.strands(deep, wrap, [(22.6, 37), (28, 39), (35, 38.6), (41, 36)], [(22, 43.4), (28, 45.6), (36, 45.4), (43, 43)], [(20, 48.4), (27, 51), (37, 51), (45, 48.6)])
+    p.strands(warm, wrap, [(24, 34), (28, 33.4), (32, 34.4)], [(24, 40.6), (29, 42), (33, 42)], [(21, 46.4), (26, 48.4), (31, 49)])
+    p.ring(end, dark, body - wrap)
+    p.paint({(x, y) for x, y in end if y in (57, 60)}, warm)
+    p.strands("k", None, [(20, 25), (45, 25)], [(20, 26), (45, 26)], [(20, 27), (45, 27)])
+    p.stamp(21, 21, *LENS); p.stamp(33, 21, *LENS)
+    p.stamp(31, 25, "gGg", "kkk")
+    p.stamp(24, 2, "...wwwwww....", ".wwwwwwwwwww.", "wwsswwwwsswww")
+    p.stamp(9, 51, "..www", "wwwss")
 
-def wall(number):
+
+def glove(p, x, y, coat):
+    dark, cloth, light, _ = coat
+    cuff = f".k{light}{cloth * 4}{dark * 2}k."
+    p.stamp(x, y, "..kkkkkkk..", ".kGgkgkgmk.", "kGggkgkgmmk", "kGgggggmmmk", "kggggmmmmnk", ".kkkkkkkkk.", cuff, cuff, cuff, cuff, cuff)
+
+
+def jesuscita(p):
+    hooded(p, "bcCB", "dDl")
+    p.stamp(41, 41, "...kkkkkkkkkk....", "...kEeEEEEEEk....", "...kEwwwEwEEkk...", "...kEwEEwwwEEk...")
+    p.stamp(
+        38, 45,
+        "kkkkkkkkkkkkkkkkkkkkk", "kYBYYYYYYYYYYYYYYYBCk", "kYYBYYYYYYYYYYYYYBYCk", "kYYYBBYYYYYYYYYBBYYCk", "kYYYYYBBYYYYYBBYYYYCk",
+        "kYYYYYYYBddBBYYYYYYCk", "kYYYYYYYdlDDdYYYYYYCk", "kYYYYYYYdDDDdYYYYYYCk", "kYYYYYYYYddYYYYYYYYCk", "kYYggggggYYYYYYYYYYCk", "kYYYYYYYYYYYYYYYYYYCk",
+        "kCCCCCCCCCCCCCCCCCCck", "kkkkkkkkkkkkkkkkkkkkk")
+    glove(p, 47, 55, "bcCB")
+
+
+# ---- The legends: nobody real ----
+
+def shard(p, left, right, tip):
+    """A splinter of ice, lit from the left."""
+    middle = ((left[0] + right[0]) / 2, (left[1] + right[1]) / 2)
+    whole = p.facet([left, right, tip], "T") | p.strand([left, tip], "T")
+    # Joins cells that touch only at a corner, so the thin end stays in one piece
+    p.paint({(x, y + 1) for x, y in whole if {(x - 1, y + 1), (x + 1, y + 1)} & whole} | whole, "T")
+    p.facet([left, middle, tip], "i", whole)
+    p.strand([left, tip], "w", whole)
+    p.ring(whole, "t", {(x, y) for x, y in around(whole) if y > min(left[1], right[1], tip[1]) + p.dy + 3})
+
+
+def jack_frost(p):
+    for x, y in ((-1, 40), (4, 31), (10, 36)):
+        shard(p, (x + 6, 54), (x + 13, 53), (x + 1, y))
+        shard(p, (52 - x, 53), (59 - x, 54), (64 - x, y))
+    coat = p.shape([(1, 70), (3, 58), (10, 52), (22, 48), (43, 48), (55, 52), (62, 58), (64, 70)], "T")
+    p.facet([(40, 48), (62, 54), (66, 70), (44, 70)], "t", coat)
+    p.facet([(22, 54), (32, 70), (16, 70)], "t", coat)
+    p.strands("i", coat, [(5, 60), (9, 55), (15, 53)], [(13, 58), (12, 64)])
+    p.shape([(26, 38), (39, 38), (40, 52), (25, 52)], "t")
+    for left, right, tip in (((17, 20), (24, 15), (10, 9)), ((41, 15), (48, 20), (55, 9)), ((19, 18), (27, 14), (15, 1)), ((38, 14), (46, 18), (50, 1)), ((23, 17), (31, 14), (23, -2)), ((34, 14), (42, 17), (42, -2)), ((28, 17), (37, 17), (32.5, -5))):
+        shard(p, left, right, tip)
+    face = p.facet([(24, 14), (41, 14), (44, 22), (43, 33), (39, 41), (32.5, 45), (26, 41), (22, 33), (21, 22)], "i")
+    p.facet([(39, 14), (46, 22), (43, 35), (33, 46), (35, 38), (40, 31), (41, 23)], "T", face)
+    p.facet([(22, 30), (26, 34), (28, 41), (24, 39)], "T", face)
+    p.facet([(24, 16), (33, 16), (31, 20), (24, 20)], "w", face)
+    p.strands("w", face, [(23, 28), (25, 30), (28, 30)])
+    p.strands("t", face, [(37, 15), (36, 18), (38, 20)], [(40, 29), (39, 32), (41, 35)], [(24, 31), (26, 35)])
+    p.ring(face, "t")
+    p.stamp(22, 14, "sisTisisTisisTisisTii", "TTTTTTTTTTTTTTTTTTTTT")
+    p.stamp(25, 22, *["tttttt...tttttt"] * 5, ".tttt.....tttt.")
+    p.brows(26, 35, 20, "w", "w"); p.stamp(25, 21, "wwwwww...wwwwsT")
+    p.eyes(26, 35, 23, "i", under="T")
+    p.stamp(30, 24, ".w.T.", ".w.T.", ".w.T.", ".wiT.", "wwiTT", "wiiTt", ".tTt.")
+    for left, right, tip in (((22, 34), (26, 38), (21, 48)), ((39, 38), (43, 34), (44, 48)), ((25, 38), (29, 41), (25.6, 54)), ((36, 41), (40, 38), (39.4, 54)), ((28.6, 40), (36.4, 40), (32.5, 60))):
+        shard(p, left, right, tip)
+    p.stamp(26, 33, ".wwwwwwwwwww.", "wiiiiiiiiiiTT", "tkkkkkkkkkkkt", ".kwkwwkwwkwk.", ".kwwkwwkwwkk.", ".tkkkkkkkkkt.", "..iiiiiTTTT..")
+    fur = p.shape([(6, 56), (10, 50.6), (18, 48.4), (24, 50), (28, 55), (32.5, 58), (37, 55), (41, 50), (47, 48.4), (55, 50.6), (59, 56), (50, 57.6), (41, 60), (32.5, 63), (24, 60), (15, 57.6)], "s")
+    p.shape([(40, 49), (58, 50), (60, 58), (32, 65), (42, 57)], "h", fur)
+    p.shape([(8, 54), (12, 51.4), (18, 49.6), (24, 51.6), (27, 55), (20, 54), (13, 55)], "w", fur)
+    p.strands("G", fur, *([(x, 51.6 + abs(x - 32) % 3), (x + 1.4, 54 + abs(x - 32) % 3)] for x in range(10, 60, 6)))
+    p.strands("w", fur, *([(x, 56), (x - 1, 58)] for x in range(14, 40, 5)))
+    p.ring(fur, "k")
+    shard(p, (28.6, 41), (36.4, 41), (32.5, 60))
+
+
+def nutcracker(p):
+    coat = p.shape([(2, 70), (4, 58), (10, 52), (22, 48.6), (43, 48.6), (55, 52), (61, 58), (63, 70)], "D")
+    p.shape([(43, 47), (57, 52), (64, 70), (46, 70), (49, 58)], "d", coat)
+    p.strands("d", coat, [(32.5, 52), (32.5, 64)], [(13, 58), (15, 64)])
+    for y in (56, 61):
+        p.stamp(25, y, "Yy", "yO"); p.stamp(38, y, "yy", "OO")
+    for x, pad in ((2, "Yyyyyyyyyyyyyo"), (49, "yyyyyyyyyyOOOo")):
+        p.stamp(x, 49, "...kkkkkkkk...", ".kkYyyyyyyOkk.", "k" + pad[1:-1] + "k", "k" + pad[1:-1] + "k", "kOOOOOOOOOOook", "kyOyOyOyOyOyok", "kyOyOyOyOyOyok", "kOoOoOoOoOoOok", ".k.k.k.k.k.k..")
+    p.shape([(22, 45), (43, 45), (45, 53), (32.5, 56), (20, 53)], "d")
+    p.strands("y", None, [(20, 52.4), (32.5, 55.4), (45, 52.4)])
+    beard = p.shape([(24, 43), (41, 43), (42, 49), (38, 53), (32.5, 56), (27, 53), (23, 49)], "s")
+    p.strands("w", beard, [(26, 45), (27, 50)], [(29, 45), (30, 53)], [(33, 45), (33, 54)])
+    p.strands("G", beard, [(28, 46), (28.6, 52)], [(31.5, 47), (32, 54)], [(36, 46), (35.4, 53)], [(39, 45), (38, 51)])
+    p.ring(beard, "k", coat)
+    head = p.facet([(22, 15), (43, 15), (44, 24), (44, 42), (41, 47), (24, 47), (21, 42), (21, 24)], "5")
+    p.facet([(40, 15), (45, 15), (45, 48), (38, 48), (40, 42)], "4", head)
+    p.facet([(43, 20), (45, 20), (45, 48), (41, 48)], "3", head)
+    p.strands("4", head, [(23.5, 30), (23.5, 42)], [(33, 19), (33, 22)], [(25, 19), (30, 19.4)])
+    p.strands("6", head, [(22.4, 21), (22.4, 40)])
+    p.strands("1", head, [(33, 19), (31.6, 21), (33.4, 22.6)], [(24, 40), (25, 43), (23.6, 45)]); p.strands("2", head, [(41, 40), (40, 42), (41, 45)])
+    p.ring(head, "k")
+    p.stamp(23, 30, "ll.", "lll", ".l."); p.stamp(39, 30, ".ll", "lll", ".l.")
+    p.brows(26, 35, 21, "n", "k")
+    p.stamp(25, 24, "kkkkkk...kkkkkk", "k....k...k....k", "k....k...k....k", "kkkkkk...kkkkkk")
+    p.eyes(26, 35, 24, "t", under="k")
+    p.stamp(30, 23, ".654.", ".654.", ".654.", ".654.", "66543", "66543", "65543", "24432", ".222.")
+    p.stamp(26, 35, "kkkkkkkkkkkkk", "kwwhwwhwwhwwk", "kwwhwwhwwhwwk", "kkkkkkkkkkkkk", "kwwhwwhwwhwwk", "kshhshhshhshk", "kkkkkkkkkkkkk", "k55555555544k", "k54555555443k", "k55555555443k", "k44444444433k", "kkkkkkkkkkkkk")
+    p.stamp(22, 31, "k...................k", "kk.....kkk.kkk.....kk", "kkk..kkmmkkkmmkk..kkk", ".kkkkkmmkkkkkmmkkkkk.", "..kkkkkk.....kkkkkk..")
+    hat = p.shape([(19.6, 21), (17, 14), (17.6, 5), (22, -2), (43, -2), (47.4, 5), (48, 14), (45.4, 21), (39, 19.4), (32.5, 18.8), (26, 19.4)], "n")
+    p.shape([(40, -2), (50, -2), (50, 22), (43, 21), (44, 10)], "k", hat)
+    for x in range(19, 47, 3):
+        lean = (x - 32.5) / 9
+        p.strands("m", hat, [(x, 4 + x % 4), (x + lean, 7 + x % 4)], [(x + 1, 11 + x % 3), (x + 1 + lean, 14 + x % 3)])
+        if x < 38:
+            p.strands("g", hat, [(x + 1, 1 + x % 5), (x + 1 + lean / 2, 3 + x % 5)], [(x - 0.5, 15), (x - 0.5 + lean / 3, 17)])
+    p.stamp(28, 7, "....k....", "..kkYkk..", ".kYYyyOk.", "kYYyyyyOk", "kYyyyyyOk", "kYyyyyyOk", "kyyyyyOOk", ".kyyyyOk.", ".kOOOook.", ".kkkkkkk.")
+    p.strands("O", None, [(20.6, 21), (21.4, 30), (22.4, 38)]); p.strands("y", None, [(20.6, 23), (20.8, 24)], [(21, 27), (21.2, 28)], [(21.6, 31), (21.8, 32)]); p.strands("o", None, [(43.4, 21), (43, 30), (42.4, 38)]); p.strands("O", None, [(43.4, 23), (43.4, 24)], [(43, 28), (43, 29)], [(42.8, 33), (42.6, 34)])
+    plume = p.shape([(16.4, 17), (13, 11), (11.6, 4), (13.6, -3), (18, -3), (19, 4), (19, 11)], "D")
+    p.shape([(16, -3), (20, -3), (20, 12), (16.6, 17), (17, 8)], "d", plume)
+    p.strands("l", plume, [(14, 0), (13.4, 5), (15, 10)])
+    p.ring(plume, "k")
+
+
+def saint_nick(p):
+    for x, light, tone, shade in ((3, "h", "G", "g"), (7, "s", "h", "G"), (11, "h", "g", "m")):
+        p.paint({(x + k, y) for k in (0, 1, 2, 3) for y in range(13, 52)}, tone)
+        p.paint({(x, y) for y in range(13, 52)}, light); p.paint({(x + 3, y) for y in range(13, 52)}, shade)
+        p.stamp(x, 12, "kkkk", "knnk", "kkkk")
+    for y in (18, 34):
+        p.stamp(2, y, "kkkkkkkkkkkkkkk", "kyyyyyOOOOOoook", "kOOOOOooooooRRk", "kkkkkkkkkkkkkkk")
+    plate = p.shape([(12, 70), (13, 54), (22, 48), (43, 48), (52, 54), (53, 70)], "G")
+    p.shape([(38, 47), (54, 52), (55, 70), (42, 70)], "g", plate)
+    for x0, x1, turn in ((-1, 19, 0), (46, 66, 1)):
+        pad = p.shape([(x0, 60), (x0 + 1.6, 52), (x0 + 6, 47), (x0 + 13, 47), (x0 + 18, 51), (x1, 58), (x1 - 1, 65), (x0 + 1, 65)], "g" if turn else "G")
+        p.shape([(x0 + 3, 55), (x0 + 6, 49), (x0 + 12, 48.6), (x0 + 10, 52), (x0 + 6, 56)], "G" if turn else "h", pad)
+        if not turn:
+            p.stamp(6, 50, ".sss", "sws.", "ss..")
+        p.strands("O", pad, [(x0, 61), (x0 + 10, 59.6), (x1, 61)], [(x0, 62), (x0 + 10, 60.6), (x1, 62)])
+        p.strands("y", pad, [(x0 + 3, 60.6), (x0 + 9, 59.6), (x0 + 12, 59.6)])
+        p.stamp(x0 + 14, 53, "oR.", "RoR", ".R.")
+        p.ring(pad, "k")
+    p.strands("g", plate, [(21, 58), (24, 63)]); p.strands("o", plate, [(44, 57), (45, 63)])
+    face = p.shape([(22, 16), (43, 16), (44, 24), (43.6, 32), (41, 38), (24, 38), (21.4, 32), (21, 24)], "4")
+    p.shape([(39, 16), (45, 18), (45, 38), (38, 38), (40.6, 28)], "3", face)
+    p.shape([(23, 28.4), (28, 28.4), (28, 31.4), (24, 32)], "5", face)
+    p.strands("3", face, [(27, 20), (37, 20)])
+    p.strands("2", face, [(40, 28), (39, 31), (40, 33)], [(24, 28), (25, 29)])
+    p.ring(face, "1")
+    p.stamp(25, 23, *["222222...222222"] * 3, ".2222.....2222.")
+    p.strands("6", face, [(41, 20), (40, 24)]); p.strands("6", face, [(39.6, 28), (38.6, 32)])
+    beard = p.shape([(21, 25), (22.6, 30), (25, 33), (29, 32.4), (32.5, 33.4), (36, 32.4), (40, 33), (42.4, 30), (44, 25), (46, 32), (46.4, 41), (43.6, 50), (39, 58), (33.6, 65), (31.4, 65), (26, 58), (21.4, 50), (18.6, 41), (19, 32)], "w")
+    p.shape([(43, 28), (47, 32), (47, 44), (40, 58), (33, 66), (35, 56), (39, 46), (41, 38)], "s", beard)
+    p.strands("s", beard, [(21, 34), (21.6, 42), (25, 51)], [(25, 40), (27, 49), (30, 58)], [(30, 44), (31, 54), (32, 62)], [(35, 43), (35, 51)])
+    p.strands("h", beard, [(44.6, 34), (44, 42), (40, 52)], [(40, 41), (39, 48), (35.4, 57)], [(23.6, 46), (27, 55), (30, 60)], [(28, 42), (29, 48)])
+    p.ring(beard, "k"); p.ring(beard, "2", face)
+    p.stamp(24, 33, "....www...www....", "..wwwwwwwwwwwww..", ".wwwwswwwwwswwww.", "wwwsskkkkkkksswww", "wss..ssssss..sssw", "h.....sssss.....h")
+    p.stamp(30, 25, ".5.3.", ".5.3.", ".5.3.", "55543", "65543", "l4442", ".222.")
+    p.brows(26, 35, 20, "w", "w"); p.stamp(24, 21, "wwwwwwww.wwwwwwss", "swwswwws.swwwswss")
+    p.eyes(26, 35, 23, "T", under="2")
+    hat = p.shape([(20, 17), (21, 9), (26, 3), (34, -0.6), (43, 1), (50, 6.6), (54.6, 14), (56.6, 23), (55, 27), (51.6, 26), (50, 20), (46.6, 15), (45, 17)], "D")
+    p.shape([(38, 6), (46, 7), (52, 14), (58, 24), (54, 29), (50, 24), (46, 14), (44, 17), (34, 17)], "d", hat)
+    p.strands("l", hat, [(23, 12), (26, 6), (33, 2.4), (39, 2.6)])
+    p.strands("d", hat, [(29, 15), (31, 9), (37, 6)], [(24, 15), (25, 11)])
+    p.ring(hat, "k")
+    band = p.shape([(17.6, 16), (20, 13), (32.5, 11.8), (45, 13), (47.4, 16), (46, 20.4), (32.5, 19), (19, 20.4)], "w")
+    p.shape([(38, 12), (49, 13), (48, 22), (32, 20), (40, 17.6)], "s", band)
+    p.strands("h", band, *([(x, 14.4 + x % 3), (x + 1, 16.6 + x % 3)] for x in range(21, 47, 4)))
+    p.ring(band, "k")
+    ball = p.shape([(49, 27), (52, 24), (56, 24), (59, 27), (59, 31), (56, 34), (52, 34), (49, 31)], "w")
+    p.shape([(57, 24), (61, 30), (55, 36), (50, 33), (56, 31)], "s", ball)
+    p.ring(ball, "k")
+
+
+def krampus(p):
+    fur = p.shape([(-1, 70), (0, 54), (7, 47), (17, 43), (48, 43), (58, 47), (65, 54), (66, 70)], "b")
+    for x, y in ((3, 51), (7, 47.6), (12, 45), (17, 43.4)):
+        p.facet([(x - 2, y + 4), (x + 4, y + 2), (x - 2.4, y - 3)], "b"); p.facet([(67 - x, y + 4), (61 - x, y + 2), (67.4 - x, y - 3)], "r")
+    p.shape([(44, 42), (60, 46), (68, 70), (44, 70)], "r", fur)
+    p.strands("c", fur, *([(x, y), (x - 1.4, y + 4)] for x, y in ((6, 50), (10, 48), (14, 46), (4, 56), (18, 57))))
+    p.strands("r", fur, *([(x, y), (x - 1, y + 5)] for x, y in ((8, 50), (12, 48), (16, 47), (2, 54), (20, 57))))
+    p.strands("b", fur, *([(x, y), (x + 1, y + 4)] for x, y in ((49, 46), (53, 47), (57, 49), (61, 53), (62, 60))))
+    for side in (0, 1):
+        turn = (lambda q: [(65 - x, y) for x, y in q]) if side else list
+        ear = p.shape(turn([(24, 22), (16, 21.6), (9, 24.6), (7, 27), (14, 29), (23, 28)]), "c" if side else "C")
+        p.shape(turn([(22, 23.6), (15, 23.8), (11, 26), (16, 27), (22, 26.4)]), "2", ear)
+        p.ring(ear, "k")
+        horn = p.shape(turn([(21.6, 19), (13.6, 15), (8.6, 8), (9.6, 1.6), (13.4, -1.6), (13.4, -1.6), (13, 3), (15.4, 7), (21, 10.6), (28.6, 13.6), (27, 17)]), "R" if side else "b")
+        p.shape([(20, 20), (12, 15.6), (7, 8), (7, 0), (9.4, 1), (11, 8), (16, 13.4), (24, 18)] if not side else [(38, 12), (45, 9.6), (50, 6), (52.6, -3), (54.4, -1), (54, 6), (49, 11.4), (41, 16)], "r", horn)
+        for a, b in (((8, 4), (12.6, 3)), ((9, 9), (14, 6)), ((11.6, 13.4), (17, 8.6)), ((15.6, 16.6), (20.6, 10.4)), ((19.6, 18.6), (24.4, 12))):
+            p.strand(turn([a, b]), "r", horn)
+            p.strand(turn([((a[0] + b[0]) / 2, (a[1] + b[1]) / 2 - 1.6), (b[0] + 0.4, b[1] - 1)]), "o" if side else "C", horn)
+        p.ring(horn, "k")
+    scarf = p.shape([(17, 45), (24, 41), (41, 41), (48, 45), (49, 51), (42, 55.6), (32.5, 57), (23, 55.6), (16, 51)], "D")
+    end = p.shape([(18, 51), (26, 54), (26, 64.6), (17, 64.6)], "D")
+    p.shape([(42, 41), (50, 45), (50, 53), (33, 59), (41, 52), (43, 47)], "d", scarf)
+    p.strands("d", scarf, [(18, 47), (25, 50.6), (35, 51.4), (45, 48)], [(20, 51), (28, 54), (37, 54)]); p.strands("d", end, [(22, 55), (21.6, 64)])
+    p.strands("l", scarf, [(19, 45.6), (24, 48.4), (30, 49.4)], [(18, 49.4), (23, 52)])
+    p.ring(scarf | end, "k")
+    head = p.shape([(32.5, 12.6), (26, 14), (22, 19), (21.6, 25), (23.4, 30), (25.6, 35), (26, 41), (28.4, 46), (32.5, 47.6), (36.6, 46), (39, 41), (39.4, 35), (41.6, 30), (43.4, 25), (43, 19), (39, 14)], "C")
+    p.shape([(38, 12), (45, 19), (43, 31), (40, 37), (39, 45), (32, 49), (35, 42), (36, 33), (40, 25)], "c", head)
+    p.shape([(27, 15), (33, 14), (33, 18.6), (25.4, 19)], "B", head)
+    p.shape([(29, 28), (33, 28), (33, 37), (30, 39), (28.6, 36)], "B", head)
+    p.strands("c", head, [(24, 28), (27, 32), (27, 38)], [(33, 13), (32, 17), (33.4, 19)])
+    p.strands("b", head, [(35.6, 14), (36.4, 17), (35, 19)], [(41, 27), (38, 32), (38.4, 38)])
+    p.ring(head, "k")
+    p.stamp(25, 21, *["rrrrrr...rrrrrr"] * 5, ".rrrr.....rrrr.", "..rr.......rr..")
+    p.brows(26, 35, 19, "b", "b"); p.stamp(24, 20, "bbbbbbbb.bbbbbbbb", "rbbbbbbr.rbbbbbbr")
+    p.eyes(26, 35, 22, "D", white="y", under="o")
+    p.rim({(x, y) for x, y in head if y > 34}, 1, 0, "O"); p.rim({(x, y) for x, y in scarf if x > 40}, 1, 0, "l")
+    p.stamp(28, 36, ".BBBBCCc.", "BkkBCCkkc", ".kkkCkkk.", "..BkkkC..", "...CkC...")
+    p.stamp(26, 41, "kkkkkkkkkkkkk", "kwwkwkwkwkwwk", "kwkkwkkkwkkwk", "kwkkkkwkkkkwk", "kkkwkkwkkwkkk", ".kwwkwwwkwwk.", "..kkkkkkkkk..")
+    p.stamp(27, 47, "..cCCCccb..")
+    p.shape([(28.6, 48), (36.4, 48), (35.4, 52), (32.6, 58), (30, 52)], "r"); p.strands("b", None, [(31, 49), (31.6, 53)])
+    for k, (x, y) in enumerate(((-1, 49), (3, 52), (7, 54), (11, 56), (15, 58))):
+        p.stamp(x, y, *(("kkkkkk", "khhGGk", "kGkkgk", "kGgggk", "kkkkkk") if k % 2 == 0 else (".kkk.", "khGgk", "khGgk", ".kkk.")))
+    lantern(p, 47, 40)
+
+
+def lantern(p, x, y):
+    p.stamp(
+        x, y,
+        "....kkkkkk....", "...khhGGggk...", "...khkkkkgk...", "...kkkkkkkk...", "..kgGGGggmmk..", ".kkkkkkkkkkkk.", "..kDDOOOODdk..", ".kDkOyyyyOkdk.", ".kDkyYYYYykdk.", "kDOkYwwwwYkOdk", "kDOkYwwwwYkOdk",
+        "kDOkYwwwwYkOdk", ".kDkyYYYYykdk.", ".kDkOyyyyOkdk.", "..kDDOOOODdk..", ".kkkkkkkkkkkk.", ".kgGGGGGggmmk.", ".kkkkkkkkkkkk.")
+
+
+# ---- The contractors, from their profile pictures ----
+
+# Skin from light to line: highlight, skin, shade, deep shade, line
+FAIR, LIGHT, TAN, BROWN, DEEP = "65432", "57832", "54321", "48321", "83221"
+MIDDLE = 66
+
+
+def toned(skin, *rows):
+    """Rows drawn in fair skin, in somebody's own."""
+    return [row.translate(str.maketrans("65432", skin)) for row in rows]
+
+
+def flipped(points):
+    return [(MIDDLE - x, y) for x, y in points]
+
+
+def torso(p, cloth, wide=1.0, drop=0):
+    light, base, shade = cloth
+    outline = [(2, 72), (3, 59), (8, 54), (16, 50.4), (24, 46), (42, 46), (50, 50.4), (58, 54), (63, 59), (64, 72)]
+    body = p.shape([(33 + (x - 33) * wide, y + drop) for x, y in outline], base)
+    p.rim(body, 5, 0, shade)
+    p.shape([(46, 47), (68, 50), (68, 72), (46, 72), (48.6, 60)], shade, body)
+    p.strands(light, body, [(7, 57 + drop), (12, 54 + drop), (18, 51.6 + drop)])
+    p.strands(shade, body, [(14, 57 + drop), (15.4, 61 + drop), (15, 66)], [(22, 60), (26, 63), (29, 66)])
+    return body
+
+
+def throat(p, skin, left, right, low, point=None):
+    """The neck, shaded under the chin, down to a round neckline or to a point."""
+    end = [(right + 1.4, low - 3), (33, point or low), (left - 1.4, low - 3)]
+    neck = p.shape([(left, 34), (right, 34), (right, low - 7), *end, (left, low - 7)], skin[1])
+    p.shape([(left - 2, 34), (right + 3, 34), (right + 3, low), (38, low - 1.4), (33, low - 2.4), (28, low - 3), (left, low - 6)], skin[2], neck)
+    p.shape([(39, 34), (right + 3, 36), (right + 3, low), (36, (point or low) - 1), (39, low - 4)], skin[3], neck)
+    return neck
+
+
+def collar(p, cloth, line, over, open_to=54.6):
+    """A polo or shirt collar with its row of buttons."""
+    light, base, shade = cloth
+    flap = [(23.6, 41.6), (20.4, 45), (18.8, 50), (23.6, 57), (23.6, 57), (30.4, open_to - 0.6), (30.4, open_to - 0.6), (26.4, 49.4), (24, 45.6)]
+    left, right = p.shape(flap, light), p.shape(flipped(flap), base)
+    p.rim(right, 1, 0, shade)
+    p.strands(line, None, [(33, open_to), (33, 66)])
+    p.ring(left | right, line, over)
+    p.stamp(31, 60, line)
+
+
+def head(p, skin, outline, ears, low=27, forehead=True):
+    """Ears and face, lit from the left. `ears` are the outer edges of the two ears, or None for one that's covered."""
+    light, base, shade, deep, line = skin
+    for side, edge in enumerate(ears):
+        if edge is not None:
+            turn = -1 if side else 1
+            ear = p.shape([(edge + 4 * turn, low - 1.4), (edge + 1 * turn, low - 1.4), (edge, low + 0.6), (edge + 0.6 * turn, low + 4), (edge + 2.2 * turn, low + 6.4), (edge + 4 * turn, low + 6)], shade if side else base)
+            p.strand([(edge + 1.4 * turn, low + 1), (edge + 1.8 * turn, low + 3.6)], deep if side else shade)
+            p.ring(ear, line)
+    face = p.shape(outline, base)
+    p.rim(face, 3, 2, shade)
+    if forehead:
+        p.shape([(27, 17), (32, 15.8), (36, 17), (34, 20.6), (28, 20.8)], light, face)
+    p.shape([(24.4, 29), (28, 29), (28.6, 32), (25.4, 33)], light, face)
+    return face
+
+
+def nose(p, skin, y=26, broad=0):
+    tip = ("..566554..", ".25555432.", "..22..22..") if broad else ("...56554..", "..2555432.", "...2..2...")
+    p.stamp(28, y, *toned(skin, "...6..4...", "...6..4...", "...66.4...", "...66554..", *tip))
+
+
+GRIN = ("1llllllll1", ".1wwwwww1.", ".lwwwwwwl.", "..llllll..", "...3333...")
+SMILE = ("2........2", ".11llll11.", "..llllll..", "...3333...")
+CALM = (".11111111.", "..llllll..", "...3333...")
+
+
+def mouth(p, skin, kind, y):
+    p.stamp(28, y, *toned(skin, *kind))
+
+
+def spectacles(p, rows, rim, arm, y, gap="", left=23, right=35):
+    """Two equal lenses, a bridge and the arms. `rows` show one lens: # is its rim, + a glint."""
+    for x in (left, right):
+        p.stamp(x, y, *(row.replace("#", rim).replace("+", "w") for row in rows))
+    width = len(rows[0])
+    p.stamp(left + width, y + 2, (gap or rim) * (right - left - width))
+    p.stamp(left - 2, y + 2, arm * 2); p.stamp(right + width, y + 2, arm * 2)
+
+
+ROUND = ("...####...", ".##....##.", "#........#", "#........#", "#........#", "#........#", ".##....##.", "...####...")
+def heavy_brows(p, y, colour="n"):
+    """The same level brows, filled in."""
+    p.brows(26, 36, y, colour, colour)
+    p.stamp(27, y + 1, colour * 2); p.stamp(37, y + 1, colour * 2)
+
+
+SQUARE = ("#########", "#.......#", "#.......#", "#.......#", "#.......#", ".#######.")
+
+
+def pacholo(p):
+    suit = torso(p, "mnk", drop=-1)
+    neck = throat(p, TAN, 23.6, 40, 50, 54)
+    shirt = p.shape([(24.4, 44), (21, 48), (27, 58), (32, 66), (35, 66), (39, 58), (44.4, 48), (41.4, 44), (40, 50), (33.4, 56), (27, 51)], "k")
+    p.strands("m", shirt, [(23, 48), (28, 55), (31.4, 58)], [(43, 48), (38.4, 55), (35, 58)])
+    for lapel in ([(20.4, 47), (14.6, 51), (17, 55), (15, 57.4), (29, 70), (31, 66), (24, 55)], flipped([(20.4, 47), (14.6, 51), (17, 55), (15, 57.4), (29, 70), (31, 66), (24, 55)])):
+        flap = p.shape(lapel, "m" if lapel[0][0] < 33 else "n")
+        p.ring(flap, "g" if lapel[0][0] < 33 else "m", suit)
+    face = head(p, TAN, [(24, 12), (38, 12), (42.4, 18), (43.4, 25), (43.2, 32), (41.6, 38), (38.4, 42.6), (33.4, 44.6), (28, 43.2), (23.8, 39), (21.8, 32), (21.6, 25), (22.4, 17)], (20.4, 44.6))
+    beard = p.shape([(20, 28), (22.6, 31), (24, 35), (27, 38), (30, 38.6), (33, 38), (36, 38.6), (39, 38), (41.4, 34.6), (42.6, 31), (45, 28), (45, 42), (33.4, 48), (21, 42)], "2", face)
+    p.shape([(27.6, 41), (30.4, 38.6), (33, 39.4), (36, 38.6), (38.8, 41), (36.8, 45), (33.4, 46), (29.6, 45)], "r", beard)
+    p.strands("r", beard, [(22.4, 34), (24.4, 38.6), (27, 41.4), (29, 43.6)], [(43, 34), (41.6, 38.4), (39.4, 41.6), (37, 43.8)])
+    nose(p, TAN)
+    p.stamp(27, 33, "..rrrrrrrr..", ".rr......rr.", ".r........r.")
+    mouth(p, TAN, CALM, 34)
+    p.brows(26, 36, 21, "n", "n")
+    p.eyes(26, 36, 24, "r", under="3")
+    hair = p.shape([(20.6, 27), (19, 21), (19.4, 14), (22.6, 9), (28, 6.4), (35, 6), (40.6, 8.6), (44, 13.4), (45, 20), (44.4, 27), (43, 25), (42.4, 19.4), (40, 15.6), (35, 14), (29, 14), (24.6, 15.8), (22.8, 20), (22.2, 26)], "n")
+    p.strands("m", hair, [(22, 15), (25, 10), (30, 7.8)], [(26, 14), (30, 9.8), (36, 8)], [(32, 13.4), (36, 10), (40, 10.4)])
+    p.strands("g", hair, [(23.6, 13), (27, 9.4)], [(31, 11.4), (34, 9.4)])
+
+
+def sean(p):
+    shirt = torso(p, "hVv")
+    neck = throat(p, LIGHT, 27, 40.4, 48)
+    tie = p.shape([(30.6, 49), (35.4, 49), (36, 53), (38, 66), (33, 70), (28.6, 66), (30, 53)], "n")
+    for y in range(52, 66, 4):
+        p.strand([(28, y + 3), (38, y - 2)], "g", tie)
+    p.ring(tie, "v", shirt)
+    collar(p, "VVv", "M", shirt | neck, 52)
+    p.paint(tie, "n"); p.strands("g", tie, [(30, 55), (36, 52)], [(29, 60), (37, 56)], [(29, 65), (38, 60)])
+    head(p, LIGHT, [(27, 13), (41, 13), (44, 19), (44.4, 27), (42.8, 33.6), (39.4, 38.8), (35, 41.4), (31.4, 41.2), (27.4, 38), (24.6, 32.6), (23.4, 26), (24, 18)], (22.4, 45.6), 25)
+    nose(p, LIGHT)
+    mouth(p, LIGHT, GRIN, 34)
+    p.brows(26, 36, 21, "n", "n")
+    p.eyes(26, 36, 24, "b", under="8")
+    hair = p.shape([(23.4, 28), (21.2, 22), (21.4, 14.6), (25, 8.8), (31, 5.8), (38, 5.8), (44, 9.6), (47, 15.4), (46.8, 22), (45, 28), (43.8, 24), (43, 20), (41, 17.6), (39.6, 21.4), (38, 19.6), (35.4, 22.4), (33.6, 20), (31, 23), (29, 21), (26.6, 23.6), (24.8, 22.6)], "n")
+    p.shape([(42, 9), (48, 15), (47, 26), (43.6, 24), (43.4, 17)], "k", hair)
+    p.strands("g", hair, [(33, 8), (28, 12), (25, 18), (25, 22)], [(35, 9), (31.4, 14), (30, 21)], [(37, 9.4), (36.4, 15), (35.6, 21)], [(41, 9.6), (41.6, 16)])
+    p.strands("G", hair, [(30, 9), (26.4, 13), (23.6, 18)], [(34, 10), (32.6, 15), (31, 21)], [(39, 10), (39.4, 15), (39, 20)], [(28.6, 13), (26.6, 18), (26.4, 22)])
+    p.strands("h", hair, [(31, 10.4), (28.6, 14)], [(36, 10.4), (35.4, 14)])
+    p.strands("m", hair, [(40, 8), (42.4, 13), (42.4, 17)], [(27, 9.4), (23.6, 15), (23, 21)])
+    spectacles(p, ROUND, "k", "k", 22, left=22, right=34)
+
+
+def cherry(p):
+    top = torso(p, "gmn", 0.9, 1)
+    for puff in ([(3, 70), (4, 58), (8, 51.4), (14, 49.6), (18.4, 53), (17.6, 62), (16, 70)], flipped([(3, 70), (4, 58), (8, 51.4), (14, 49.6), (18.4, 53), (17.6, 62), (16, 70)])):
+        near = puff[0][0] < 33
+        sleeve = p.shape(puff, "m" if near else "n")
+        edge = (lambda q: q) if near else flipped
+        p.strands("g" if near else "m", sleeve, edge([(7, 56), (10, 52.4), (13, 51.4)]), edge([(8, 62), (11, 55), (15, 52.4)]), edge([(12, 64), (13.6, 58), (16.4, 54)]))
+        p.ring(sleeve, "k", top)
+    back = p.shape([(24, 18), (44, 18), (46, 44), (42, 48), (26, 48), (21, 42)], "r")
+    neck = throat(p, TAN, 26.6, 40.6, 51)
+    p.ring(neck, "k", top); p.ring(neck, "1", back)
+    head(p, TAN, [(28, 12), (36, 11.4), (41.6, 15.4), (44.6, 22), (45, 29), (43.6, 35.4), (40, 40.4), (35, 43), (31, 43), (26.6, 40.4), (23, 35), (21.8, 28.6), (22.6, 21)], (None, None))
+    nose(p, TAN)
+    mouth(p, TAN, GRIN, 34)
+    p.brows(26, 36, 21, "b", "b")
+    p.eyes(26, 36, 24, "r", lashes=True, under="3")
+    hair = p.shape([(27.4, 13.6), (24.4, 17.4), (23, 23), (22.4, 30), (23.6, 36), (26, 41), (28.4, 46.6), (24, 46.4), (19.4, 43), (17.6, 36), (17.8, 27), (19.6, 18), (23, 11), (28.4, 6.4), (34.6, 4.8), (41, 6.6), (46.4, 11.4), (50, 18.6), (51.6, 27), (52, 35), (49.8, 42), (45.4, 46.6), (40.6, 48), (42.4, 42.6), (44.4, 37), (45.4, 30), (44.4, 24), (41, 18.6), (36, 14.6), (31.4, 12.6)], "b")
+    p.shape([(46, 12), (52, 24), (53, 36), (49, 45), (42, 49), (46.4, 40), (47.4, 30), (46, 20)], "R", hair)
+    p.strands("c", hair, [(27, 9), (22.6, 14), (19.4, 23), (18.8, 33), (20.6, 41)], [(38, 7), (44, 12), (48, 20)], [(31, 7.4), (25.4, 11.6), (21.6, 19), (20, 28), (20, 36)], [(30, 10), (25, 15), (22, 23)], [(35, 7.4), (41, 11), (45, 17), (47, 24)], [(48.4, 26), (49, 34), (47, 41)])
+    p.strands("C", hair, [(29, 8.4), (24, 13), (20.8, 21)], [(34, 9.4), (39, 13), (43, 18.4)])
+    p.strands("R", hair, [(32, 6.4), (30, 9.4), (29.4, 12.4)], [(21.4, 26), (21.2, 35), (23.4, 42)], [(33, 11.4), (39, 15.4), (43.4, 21)])
+
+
+def john_joseph(p):
+    shirt = torso(p, "wss")
+    p.shape([(4, 72), (5, 60), (10, 55), (22, 50), (44, 50), (46, 72)], "w", shirt)
+    neck = throat(p, FAIR, 23.6, 42.4, 50, 54)
+    collar(p, "wws", "h", shirt | neck)
+    head(p, FAIR, [(26, 13), (40, 13), (43.8, 19), (44.8, 26), (44.2, 33.6), (42, 39), (38, 42.4), (33, 43.4), (28, 42.4), (24, 39), (21.8, 33.6), (21.2, 26), (22.2, 19)], (20, 46))
+    nose(p, FAIR, broad=1)
+    p.stamp(28, 34, "2llllllll2", ".1wwwwww1.", "..llllll..", "...3333...")
+    p.brows(26, 36, 21, "r", "r")
+    p.eyes(26, 36, 24, "r")
+    hair = p.shape([(20.8, 27), (19.6, 20), (20.4, 13), (24, 8), (30, 5.4), (37, 5.2), (43, 7.8), (46.4, 13), (46.6, 20), (45.2, 27), (44.4, 21), (42.8, 17), (39.6, 15.4), (35, 13.6), (30, 15), (26, 15.4), (23.4, 18), (22, 22)], "R")
+    p.shape([(20, 15), (23.4, 16.6), (22, 27), (19, 27)], "r", hair); p.shape([(43, 14), (47, 13), (47.4, 27), (44, 27)], "r", hair)
+    p.strands("o", hair, [(23, 13.4), (27, 8.8), (32, 6.8)], [(27, 14), (31, 9.4), (37, 7)], [(32, 13.4), (36, 9.6), (41, 8.6)], [(38, 13.8), (41, 11)])
+    p.strands("r", hair, [(25, 14.4), (28.6, 10)], [(30, 13.8), (34, 9)], [(36, 13), (40, 9.8)])
+    p.stamp(26, 3, "...R...R..R...", ".R.RR.RR.RR.R.")
+
+
+def royce(p):
+    shirt = torso(p, "hLG", 1.02, -2)
+    neck = throat(p, BROWN, 23.4, 42.6, 49.4)
+    p.ring(neck, "g", shirt); p.strands("h", shirt, [(21, 47.6), (27, 51), (33, 52)]); p.strands("g", shirt, [(33, 52), (39, 51), (45, 47.6)])
+    face = head(p, BROWN, [(26, 14), (40, 14), (43.8, 20), (44.8, 27), (44.2, 34.4), (42, 39.8), (38, 43.2), (33, 44.4), (28, 43.2), (24, 39.8), (21.8, 34.4), (21.2, 27), (22.2, 20)], (20.2, 45.8), 28)
+    beard = p.shape([(27, 37), (30, 38.4), (33, 38), (36, 38.4), (39, 37), (39.6, 41), (37, 44.6), (33, 45.6), (29, 44.6), (26.4, 41)], "r", face)
+    p.strands("b", beard, [(28.4, 39), (29.6, 42)])
+    nose(p, BROWN, broad=1)
+    p.stamp(27, 33, "..rrrrrrrr..", ".rr......rr.", ".r........r.", "rr........rr")
+    mouth(p, BROWN, CALM, 34)
+    p.brows(26, 36, 21, "r", "r")
+    p.eyes(26, 36, 24, "r", under="3")
+    hair = p.shape([(21, 27), (19.8, 20), (21, 14.6), (24.6, 10.6), (30, 8), (36, 7.4), (41, 9), (45.4, 11.6), (47.6, 16), (46.4, 21.6), (45, 27), (44.2, 22), (42, 18.4), (37, 16.4), (31, 16), (26, 17.6), (23.4, 20.6), (22.4, 26)], "r")
+    p.strands("R", hair, [(22.4, 17), (25.6, 12.4), (30, 10)], [(27, 15.4), (31, 11.4), (35, 9.4)], [(33, 14.8), (37, 11), (41, 11)], [(39, 15.4), (43, 13)])
+    p.strands("o", hair, [(20.6, 20), (21.6, 15.4), (24.6, 11.6)], [(43, 10.8), (46, 13.6), (46.6, 17)], [(45.6, 19), (45, 23)])
+    p.stamp(28, 6, "..rr..rr..", "rrrrrrrrrrr")
+    spectacles(p, (".#######.", *SQUARE[1:]), "G", "G", 23)
+
+
+def verdel(p):
+    shirt = torso(p, "VvM")
+    neck = throat(p, LIGHT, 23.8, 42.2, 50, 54)
+    collar(p, "VvM", "n", shirt | neck)
+    head(p, LIGHT, [(26, 14), (40, 14), (43.4, 19), (44.2, 26), (43.8, 33), (41.8, 38.4), (38, 41.8), (33, 42.8), (28, 41.8), (24.2, 38.4), (22.2, 33), (21.8, 26), (22.6, 19)], (20.6, 45.4))
+    nose(p, LIGHT, broad=1)
+    mouth(p, LIGHT, SMILE, 34)
+    heavy_brows(p, 21)
+    p.eyes(26, 36, 24, "r", under="8")
+    hair = p.shape([(21.4, 27), (20.8, 20), (22, 13.6), (26, 9.4), (32, 7.4), (38, 8), (43, 11.6), (45.2, 18), (44.8, 27), (43.6, 21), (42.4, 17.4), (38, 15), (33, 14.6), (28, 15.4), (24.4, 17), (22.8, 21)], "n")
+    p.shape([(20, 17), (23.6, 18), (22.4, 28), (20.6, 28)], "m", hair); p.shape([(43, 18), (46, 17), (46, 28), (43.8, 28)], "k", hair)
+    p.strands("g", hair, [(25, 14.6), (28, 10.6)], [(29.4, 13.8), (32, 9.8)], [(34, 13.4), (36, 10)])
+    p.strands("m", hair, [(27, 14.4), (30, 10)], [(32, 13.4), (34.4, 9.4)], [(37, 13.8), (39.6, 11)], [(23.6, 15), (25.4, 12)])
+    p.stamp(27, 6, "..n.nn.n.nn..", ".nnnnnnnnnnn.")
+
+
+def kim(p):
+    shirt = torso(p, "vMn", drop=-1)
+    neck = throat(p, LIGHT, 24.4, 41.4, 50, 54)
+    collar(p, "vMn", "k", shirt | neck)
+    for k, (x, y) in enumerate(((26, 47), (27, 48), (28, 49), (29, 50), (31, 51), (33, 51), (35, 51), (36, 50), (37, 49), (38, 48), (39, 47))):
+        p.stamp(x, y, "y" if k % 4 == 2 else "w")
+    face = head(p, LIGHT, [(26, 14), (40, 14), (43.2, 19), (44, 26), (43.4, 33), (41, 38.4), (37, 42), (32.6, 42.8), (28, 41.2), (24.2, 37.4), (22, 32), (21.6, 26), (22.4, 19)], (20.4, 45.2))
+    p.strands("8", face, [(26, 40), (30, 42), (35, 42)])
+    nose(p, LIGHT, broad=1)
+    mouth(p, LIGHT, GRIN, 34)
+    p.brows(26, 36, 21, "n", "n")
+    p.eyes(26, 36, 24, "r", under="8")
+    hair = p.shape([(22, 29), (19.6, 25), (18.4, 18), (20.4, 12), (25, 8), (31, 6), (37.6, 6.8), (43, 10.6), (45.8, 16.4), (45.6, 23), (44.2, 27), (43.4, 22.6), (41.6, 19.6), (40, 21), (38.6, 17.6), (36, 18.6), (33.6, 16), (29, 16), (25.4, 18), (23.6, 21.6), (22.8, 26)], "n")
+    p.shape([(43, 11), (47, 18), (46, 26), (44, 24), (43.4, 17)], "k", hair)
+    p.strands("m", hair, [(21, 18), (23.4, 12.6), (28, 9)], [(25, 15), (29, 10.4), (35, 8.6)], [(31, 13.6), (36, 10.8), (41, 13), (43, 18)], [(35, 14.8), (39, 15), (41, 18)])
+    p.strands("g", hair, [(24, 12.4), (28, 8.8), (32, 7.8)], [(33, 11), (37, 10)])
+    spectacles(p, ("wwwwwwwww", "s.......s", "s.......s", "h.......h", "h.......h", ".hhhhhhh."), "w", "h", 23, "s")
+
+
+def kai(p):
+    shirt = torso(p, "VvM", 0.96)
+    neck = throat(p, LIGHT, 25, 41, 51, 56)
+    collar(p, "vvM", "n", shirt | neck, 56.4)
+    face = head(p, LIGHT, [(26, 12), (40, 12), (43.4, 18), (44, 26), (43, 33.4), (40.8, 39.4), (37.2, 43.8), (33, 45), (28.8, 43.8), (25.2, 39.4), (23, 33.4), (22, 26), (22.6, 18)], (20.8, 45.2))
+    chin = p.shape([(25, 39), (29, 42), (33, 42.8), (37, 42), (41, 39), (41, 47), (25, 47)], "3", face)
+    p.rim(chin, 0, 1, "2")
+    nose(p, LIGHT)
+    p.stamp(28, 33, ".bbb..bbb.", "b........b")
+    mouth(p, LIGHT, CALM, 35)
+    heavy_brows(p, 21)
+    p.eyes(26, 36, 24, "r", under="8")
+    hair = p.shape([(21.8, 27), (20.4, 19), (20.8, 11.4), (24, 6.8), (30, 4.4), (37, 4.6), (42.6, 7.6), (45.4, 13), (45.6, 20), (44.4, 27), (43.4, 20), (42, 16), (38, 13.6), (33, 13), (28.4, 13.6), (25, 16), (23.4, 20)], "n")
+    p.shape([(42, 8), (47, 13), (46, 26), (44, 23), (43, 15)], "k", hair)
+    p.strands("m", hair, [(23, 14), (25.4, 8.8), (29, 6.4)], [(27, 12.8), (29.4, 8), (33, 6)], [(31.6, 12), (33.6, 8), (37, 6.4)], [(36, 12.4), (38, 8.6), (41, 8.8)], [(40, 13.8), (42, 11)])
+    p.strands("g", hair, [(24.6, 12.6), (26.6, 9)], [(29.6, 11), (31, 8.4)], [(34.4, 10.6), (35.6, 8.2)])
+    spectacles(p, ("#########.", "#........#", "#........#", "#........#", "#........#", "#........#", ".#......#.", "..######.."), "g", "g", 22, left=22, right=34)
+
+
+def robert(p):
+    shirt = torso(p, "Ttn", 1.02, -1)
+    neck = throat(p, LIGHT, 23.6, 42.4, 51, 57)
+    collar(p, "ttn", "n", shirt | neck, 57); p.strands("T", None, [(24, 46), (22, 50), (24.4, 54)])
+    p.stamp(32, 61, "s")
+    face = head(p, LIGHT, [(26, 14), (40, 14), (43.8, 19.6), (44.8, 27), (44.2, 34), (42.2, 39.8), (38, 43.8), (33, 45), (28, 43.8), (23.8, 39.8), (21.8, 34), (21.2, 27), (22.2, 19.6)], (20, 46))
+    p.shape([(30, 42), (33, 41.4), (36, 42), (35.6, 44.6), (30.4, 44.6)], "3", face)
+    nose(p, LIGHT, broad=1)
+    p.stamp(28, 33, ".33....33.", "3........3")
+    mouth(p, LIGHT, SMILE, 34)
+    p.brows(26, 36, 21, "n", "n")
+    p.eyes(26, 36, 24, "r", under="8")
+    hair = p.shape([(20.8, 27), (20.2, 20.6), (21.6, 14.4), (25.6, 10), (31.4, 8), (37.6, 8.6), (42.8, 12), (45.8, 18), (46, 27), (44.6, 22), (43, 18.4), (39, 15.8), (34, 16.4), (29, 15.6), (25.4, 17), (23, 20), (22, 25)], "n")
+    p.shape([(42.4, 12), (47, 19), (46.6, 27), (44.4, 24), (43.4, 17)], "k", hair)
+    p.strands("M", hair, [(22.4, 19), (24.4, 14), (28, 11)], [(26, 15.4), (30, 11), (35, 9.8)], [(31, 15), (35, 11.8), (39.4, 11.6)], [(36.4, 15), (40, 13.4)])
+    p.strands("g", hair, [(24, 15), (27, 11.6)], [(29.6, 13), (32.6, 10.6)])
+
+
+
+BEAM = ("1llllllllll1", ".1wwwwwwww1.", ".lwwwwwwwwl.", "..llllllll..", "....3333....")
+
+
+def white_polo(p, skin, wide=1.0, point=54):
+    shirt = torso(p, "wss", wide)
+    p.shape([(4, 72), (5, 60), (10, 55), (22, 50), (44, 50), (46, 72)], "w", shirt)
+    neck = throat(p, skin, 23.8, 42.2, 50, point)
+    collar(p, "wws", "h", shirt | neck, point + 0.6)
+
+
+def nerisa(p):
+    white_polo(p, BROWN, 1.02)
+    head(p, BROWN, [(27, 13), (39, 13), (43.8, 18.6), (45.2, 26), (45.4, 33.6), (43.6, 39.4), (39, 43), (33, 44.2), (27, 43), (22.6, 39.4), (20.8, 33.6), (20.9, 26), (22.6, 18.6)], (None, 46.6), 28)
+    nose(p, BROWN, broad=1)
+    p.stamp(28, 34, *toned(BROWN, "1llllllll1", ".1wwwwww1.", "..llllll..", "...3333..."))
+    p.brows(26, 36, 21, "n", "n")
+    p.eyes(26, 36, 24, "r", under="3")
+    hair = p.shape([(22, 23), (22, 16.6), (25, 11.6), (30, 8.6), (36, 8.2), (41.6, 10.8), (45.6, 15.6), (47, 22), (46.8, 28), (45.4, 30), (44.8, 23), (42.4, 18), (38, 15.2), (33, 14.4), (28, 15), (24.6, 17.8)], "n")
+    p.strands("g", hair, [(24, 16), (27, 11.8), (31, 10)], [(29, 14), (31.6, 11), (36, 10)], [(36, 14), (39.6, 12.4), (43, 16)], [(44.4, 18), (45.6, 24)])
+    p.strands("m", hair, [(26, 15), (29, 11), (33, 9.4)], [(33, 13.4), (36, 11.4), (41, 13)], [(40, 14.8), (44, 19), (45.4, 26)])
+
+
+def tim(p):
+    shirt = torso(p, "BCc")
+    neck = throat(p, BROWN, 24, 42, 50, 54)
+    collar(p, "BCc", "b", shirt | neck)
+    head(p, BROWN, [(26, 12), (40, 12), (43.4, 18), (44.2, 26), (43.8, 33.6), (41.8, 39), (38, 42.4), (33, 43.4), (28, 42.4), (24.2, 39), (22.2, 33.6), (21.8, 26), (22.6, 18)], (20.4, 45.8), 28)
+    nose(p, BROWN, broad=1)
+    mouth(p, BROWN, SMILE, 35)
+    p.brows(26, 36, 20, "n", "n")
+    p.eyes(26, 36, 24, "r", under="3")
+    hair = p.shape([(21, 27), (19.6, 19), (20, 12), (24, 7.8), (31, 5.8), (38, 6.4), (43.6, 9.6), (46, 15), (45.8, 21), (44.8, 27), (43.6, 21), (42.4, 16), (38, 13.6), (33, 14.2), (28, 13.6), (24.4, 15.4), (22.8, 20)], "n")
+    p.shape([(43, 10), (47, 15), (46.6, 26), (44.2, 24), (43.4, 16)], "k", hair)
+    p.strands("m", hair, [(22, 15), (25, 10), (30, 7.8)], [(27, 12.6), (30.4, 9.4), (36, 8.4)], [(32, 13), (35, 10.4), (40, 10)])
+    p.strands("g", hair, [(24, 12), (28, 8.8)], [(33, 11), (36, 9.4)])
+    p.stamp(26, 5, "..n..n...n...", ".nn.nnn.nnn.n")
+    spectacles(p, ("##########", "##########", "#+.......#", "#........#", "#........#", "#........#", ".########."), "k", "k", 22, left=22, right=34)
+
+
+def benedict(p):
+    jumper = torso(p, "vMn", 1.02, -1)
+    neck = throat(p, TAN, 23.8, 42.2, 50)
+    band = p.shape([(22, 45), (24, 49), (28, 52), (33, 53), (38, 52), (42, 49), (44, 45), (47, 47), (44.6, 51.6), (39, 55), (33, 56), (27, 55), (21.4, 51.6), (19, 47)], "M")
+    p.paint({(x, y) for x, y in band if x % 2}, "v"); p.ring(band, "n", jumper | neck)
+    face = head(p, TAN, [(26, 13), (40, 13), (43.8, 19), (44.8, 26), (44.2, 33.6), (42, 39), (38.4, 43), (33, 44.6), (27.6, 43), (24, 39), (21.8, 33.6), (21.2, 26), (22.2, 19)], (19.8, 46.2))
+    beard = p.shape([(27.4, 41.4), (30, 40.2), (36, 40.2), (38.6, 41.4), (37.2, 44.6), (33, 46), (28.8, 44.6)], "n", face)
+    p.strands("r", beard, [(30, 41.6), (32, 43.4)], [(35, 41.4), (35, 43.4)])
+    nose(p, TAN, broad=1)
+    p.stamp(26, 32, "....nnnnnn....", "..nnnnnnnnnn..", ".nnn......nnn.", ".n..........n.")
+    mouth(p, TAN, CALM, 34)
+    p.stamp(32, 37, "nn", "nn")
+    heavy_brows(p, 21)
+    p.eyes(26, 36, 24, "r", under="3")
+    hair = p.shape([(21, 28), (19, 21), (19.8, 14), (24, 9), (30, 6.2), (37, 6.2), (43, 9.2), (46.8, 15), (47, 21.4), (45, 28), (44, 22), (42, 17.6), (38, 15), (34, 14), (30, 15.4), (26, 16.8), (23.4, 20.4), (22.4, 26)], "n")
+    p.shape([(43.4, 11), (48, 17), (46.6, 28), (44.4, 25), (43.8, 17)], "k", hair)
+    p.strands("m", hair, [(21.6, 17), (25, 11.4), (31, 8.4)], [(26, 15), (30, 10.8), (37, 8.8)], [(33, 13), (37, 10.8), (42, 12.4)])
+    p.strands("g", hair, [(24, 14), (28, 10.4)], [(31, 11.6), (35, 9.6)])
+
+
+def ramzel(p):
+    white_polo(p, FAIR, 0.98, 56)
+    chain = [(24.6, 46), (27, 50), (30, 52.4), (33, 53), (36, 52.4), (39, 50), (41.4, 46)]
+    p.strands("2", None, [(x, y + 1) for x, y in chain[1:-1]]); p.strands("s", None, chain[1:-1])
+    head(p, FAIR, [(26, 16), (40, 16), (44, 21), (44.8, 27.6), (44, 34.4), (41.6, 40), (37.6, 43.6), (33, 44.6), (28.4, 43.6), (24.4, 40), (22, 34.4), (21.2, 27.6), (22, 21)], (19.6, 46.4), 29, False)
+    nose(p, FAIR, 27, broad=1)
+    p.stamp(28, 35, "2llllllll2", ".1wwwwww1.", "..llllll..", "...3333...")
+    p.brows(26, 36, 22, "n", "n")
+    p.eyes(26, 36, 25, "r")
+    hair = p.shape([(20.6, 29), (18.4, 24), (17.4, 17.6), (19.6, 12), (25, 8.4), (31, 7.2), (34, 5.8), (40, 6.6), (45.6, 10.6), (48.6, 16.6), (48.2, 23), (45.8, 29), (45, 25), (43.4, 21.4), (41, 19.6), (38.6, 20.8), (35.4, 19.4), (32, 21), (29.6, 19.8), (26, 21), (23.4, 21.6), (22, 25)], "n")
+    p.shape([(44, 11), (49, 17), (47.4, 28), (45.4, 25), (44.4, 18)], "k", hair)
+    p.strands("m", hair, [(20, 20), (22, 13.6), (28, 10)], [(24, 22.4), (25.4, 15.6), (31, 10)], [(29, 21), (31, 14.6), (36, 9)], [(35, 19.4), (37, 13.4), (41, 10.4)], [(41, 19.4), (42, 14.6)])
+    p.strands("g", hair, [(22, 18), (24, 13), (28, 11.4)], [(28, 17), (31, 12.4)], [(35, 15), (38, 10.8)])
+    p.strands("k", hair, [(34, 7), (31, 12), (30, 17)])
+
+
+def blazer(p, open_x=8.6):
+    """A dark jacket over a white top with a high neck."""
+    jacket = torso(p, "mnk", 0.94)
+    top = p.shape([(26, 44), (40, 44), (41, 50), (33 + open_x, 56), (39, 72), (27, 72), (33 - open_x, 56), (25, 50)], "w")
+    p.shape([(36, 44), (42, 44), (43, 56), (40, 72), (36.6, 72), (38, 56)], "s", top)
+    p.strands("h", top, [(26, 47.4), (30, 49), (36, 49), (40, 47.4)], [(31, 52), (32, 60)])
+    for near, side in ((True, list), (False, flipped)):
+        lapel = p.shape(side([(24, 44), (19, 48.6), (17, 54), (20, 56), (18.6, 58.6), (27, 72), (30, 70), (26.6, 58), (24.6, 51)]), "m" if near else "n")
+        p.ring(lapel, "k", jacket); p.ring(lapel, "k", top)
+
+
+def jacky_lou(p):
+    back = p.shape([(24, 14), (44, 14), (47, 50), (40, 54), (26, 54), (18, 50)], "R")
+    neck = p.shape([(27, 36), (40, 36), (41, 50), (26, 50)], "3")
+    p.shape([(27, 42), (33, 47), (30, 50), (26, 50)], "4", neck)
+    blazer(p)
+    head(p, TAN, [(27, 14), (38, 13), (42, 18), (43.6, 25), (43.2, 32), (41, 37.6), (37, 41.8), (33.4, 43), (29.4, 41.8), (25.4, 37.6), (23, 32), (22.4, 25), (23.4, 18)], (None, None))
+    nose(p, TAN)
+    p.stamp(28, 34, "2..DDDD..2", ".dddddddd.", "..DDDDDD..", "...3333...")
+    p.brows(26, 36, 21, "R", "r")
+    p.eyes(26, 36, 24, "r", lashes=True, under="3")
+    hair = p.shape([(26, 14.4), (24, 19), (23, 26), (23.4, 34), (25.6, 41), (26, 48), (23.4, 54.4), (18, 52.6), (14.4, 47), (13, 39), (14, 30), (16.6, 21), (20.4, 13.6), (26, 8.6), (33, 7), (40, 9), (45.6, 14.4), (49, 22), (50.8, 31), (50.8, 41), (48, 48.6), (43.4, 53.4), (40.4, 50), (42, 42), (43.8, 35), (44, 27), (42.6, 21.6), (38.6, 18.4), (32, 16.4), (28, 13)], "b")
+    p.shape([(45, 13), (51.6, 26), (52, 42), (46, 53), (41, 52), (44.6, 41), (46, 30), (44, 21)], "b", hair)
+    p.strands("r", hair, [(48.6, 20), (50, 30), (50, 42), (46.6, 51)], [(45.6, 30), (45.4, 40), (43, 50)])
+    p.strands("c", hair, [(24, 10), (18.6, 18), (15.6, 29), (14.6, 40), (17, 50)], [(27, 9), (22, 17), (19.4, 28), (19, 40), (20.4, 51)], [(32, 8.4), (39, 11.4), (44, 18)], [(25, 11.4), (20.4, 18), (17.4, 28), (16.4, 39), (18.6, 49)], [(47.6, 27), (48.4, 38), (45.6, 48)])
+    p.strands("C", hair, [(22.6, 13.6), (18.8, 21), (16.4, 31)], [(30, 11), (36, 13.4), (40, 17)])
+    p.strands("R", hair, [(27, 9.4), (26.4, 12.4)], [(22, 20), (21.4, 30), (22.8, 40), (24, 50)], [(28, 11), (33, 14.4), (40, 18.4), (44, 24)], [(16, 42), (17, 49)])
+
+
+def cleo(p):
+    body = torso(p, "543", 0.92, 1)
+    top = p.shape([(24, 45), (42, 45), (44, 50), (49, 53), (51.6, 60), (52, 72), (14, 72), (14.4, 60), (17, 53), (22, 50)], "n")
+    p.shape([(43, 46), (50, 53), (53, 72), (45, 72), (46, 58)], "k", top)
+    p.strands("m", top, [(24.4, 47), (28, 50), (35, 50.6), (41.6, 47)], [(23, 50), (28, 53), (36, 53.6), (43, 50)], [(19, 57), (21, 64)], [(27, 58), (28, 65)])
+    p.ring(top, "1", body)
+    p.paint(p.area([(25, 40), (41, 40), (41.4, 46), (33, 48.4), (24.6, 46)]), "3")
+    head(p, TAN, [(26, 15), (40, 14), (43.6, 19.6), (44.4, 26.6), (43.6, 33.4), (41, 39), (37, 43), (33.4, 44.4), (29.4, 43), (25.2, 39), (22.4, 33.4), (21.6, 26.6), (22.4, 19.6)], (20, 45.8), forehead=False)
+    nose(p, TAN)
+    p.stamp(27, 34, *toned(TAN, *BEAM))
+    heavy_brows(p, 21, "r")
+    p.eyes(26, 36, 24, "r", lashes=True, under="3")
+    hair = p.shape([(20.4, 29), (18, 24), (17.6, 16.6), (20.4, 10.4), (26, 6), (33, 4.6), (39.6, 6.4), (44.6, 11), (46.6, 17.4), (46, 24), (45, 28.6), (44.2, 23), (43.4, 19), (39, 18.6), (33, 20.6), (28, 20.4), (25, 22.4), (23.6, 25.4), (22.6, 31)], "n")
+    p.shape([(42.4, 9), (47.6, 16), (46, 28), (44.6, 24), (44, 17)], "k", hair)
+    p.strands("r", hair, [(20, 20), (21.4, 13), (26, 8.6)], [(23.4, 22), (26, 15), (33, 10), (39, 9)], [(28, 19), (33, 14.6), (41, 12.6)], [(33, 19), (38, 16.4), (43.6, 16.6)])
+    p.strands("R", hair, [(24, 16.4), (28, 11), (33, 7.6)], [(31, 16.6), (36, 13), (41, 11)])
+    p.strands("m", hair, [(25.6, 20.6), (29, 14.6), (36, 10.6)], [(21.6, 22), (21.8, 28)])
+    for x in (19, 45):
+        p.stamp(x, 34, "y", "O"); p.stamp(x - 1, 36, "GgG", "ghg", ".g.")
+
+
+def dorothy(p):
+    back = p.shape([(25, 14), (43, 14), (46, 46), (42, 50), (25, 50), (21, 46)], "n")
+    white_polo(p, TAN, 0.96)
+    head(p, TAN, [(28, 13), (38, 13), (42.8, 18.6), (45, 26), (44.6, 33.4), (42.2, 39), (38, 42.4), (33.4, 43.4), (28.6, 42.4), (24.4, 39), (22.2, 33.4), (21.8, 26), (23.6, 18.6)], (None, None))
+    nose(p, TAN, broad=1)
+    p.stamp(28, 34, *toned(TAN, "1llllllll1", ".1wwwwww1.", "..llllll..", "...3333..."))
+    p.brows(26, 36, 21, "r", "r")
+    p.eyes(26, 36, 24, "r", lashes=True, under="3")
+    hair = p.shape([(36.4, 12), (31, 14.4), (26.4, 18.6), (23.6, 25), (23.2, 33), (24.8, 40), (26.8, 47), (27, 54), (22, 54.6), (17.4, 53.4), (18, 44), (18.8, 34), (19.4, 24), (22, 15), (27, 9.2), (33, 6.8), (39.6, 7.4), (45, 11.4), (48.6, 18.6), (50.2, 28), (51, 38), (52, 48), (51.6, 53.6), (46.6, 54.6), (42.4, 53.6), (43.4, 46), (45.2, 39), (46, 32), (45.6, 25), (43, 18.6), (39.4, 14)], "n")
+    p.shape([(46, 13), (51, 27), (53, 54), (47.6, 55), (48, 38), (47.4, 25)], "k", hair)
+    p.strands("b", hair, [(33.4, 9), (27, 13), (23, 20), (21.4, 30), (20.6, 42), (20, 52)], [(39, 9.6), (43.6, 14), (46.6, 21)])
+    p.strands("R", hair, [(35, 10.4), (29, 14), (24.6, 20)], [(22, 34), (22.4, 43), (23.4, 52)], [(47, 30), (46.8, 41), (45.4, 52)], [(40, 12), (44.4, 17), (46.4, 25)])
+    p.strands("3", hair, [(37, 9.6), (37, 11.4)])
+
+
+SASH = "DDEEwTTDDyyVVwEEDDTTyyDD"
+
+
+def jc(p):
+    white_polo(p, LIGHT, 1.0, 53)
+    p.stamp(38, 57, *("B...B", "B.B.B") * 4)
+    p.stamp(31, 57, "h"); p.stamp(31, 61, "h")
+    sash = p.shape([(21.4, 46), (19, 50.4), (24, 57), (31, 70), (9, 70), (2, 55), (8, 53), (15, 50)], "D")
+    for x, y in sash:
+        # Woven stripes run along the sash, down towards the middle
+        p.stamp(x, y, SASH[int(((x - 10) * 0.86 - (y - 52) * 0.5) * 1.0) % len(SASH)])
+    p.ring(sash, "d")
+    head(p, LIGHT, [(26, 13), (40, 13), (43.4, 18.6), (44.4, 26), (43.8, 33.4), (41.6, 39), (37.8, 42.8), (33, 44), (28.2, 42.8), (24.4, 39), (22.2, 33.4), (21.6, 26), (22.6, 18.6)], (20.2, 45.8), 28)
+    nose(p, LIGHT)
+    mouth(p, LIGHT, GRIN, 34)
+    heavy_brows(p, 21)
+    p.eyes(26, 36, 24, "r", under="8")
+    hair = p.shape([(21, 28), (19.2, 21), (19.4, 14.6), (23, 9), (29, 5.8), (36, 5.2), (42, 8), (45.8, 13.4), (46.4, 20), (45, 28), (44, 22), (42.4, 18), (39, 15.8), (34, 15.6), (29, 14.4), (25.6, 16), (23.4, 20), (22.4, 26)], "n")
+    p.shape([(43, 10), (47.4, 16), (46.4, 28), (44.4, 24), (43.6, 17)], "k", hair)
+    p.strands("m", hair, [(22, 17), (24.4, 11.6), (30, 8), (37, 7.4)], [(27, 13.4), (32, 10), (40, 10.4)], [(32, 14), (37, 12.4), (42.4, 14.6)])
+    p.strands("g", hair, [(24, 14), (28, 10), (34, 8.6)], [(30, 12.4), (36, 11)])
+
+
+def russell(p):
+    shirt = torso(p, "ww6", 1.0, -1)
+    neck = throat(p, DEEP, 24.4, 41.6, 50, 55)
+    collar(p, "ww6", "C", shirt | neck, 55.6)
+    for side in (list, flipped):
+        p.strands("M", None, side([(20.4, 47.6), (20.4, 51.4), (23.6, 55.4)]), side([(22.4, 47), (22.4, 50.6), (25, 53.6)]))
+    p.strands("M", None, [(33, 56), (33, 66)], [(34, 56), (34, 66)])
+    head(p, DEEP, [(26, 14), (40, 14), (43.4, 20), (44.2, 27), (43.6, 34.4), (41.4, 40), (37.6, 43.8), (33, 45), (28.4, 43.8), (24.6, 40), (22.4, 34.4), (21.8, 27), (22.6, 20)], (20.4, 45.6), 29)
+    nose(p, DEEP, 27, broad=1)
+    p.stamp(27, 35, *toned(DEEP, "1llllllllll1", ".1wwwwwwww1.", ".lwwwwwwwwl.", "..llllllll.."))
+    heavy_brows(p, 22, "r")
+    p.eyes(26, 36, 25, "r", under="2")
+    hair = p.shape([(21.6, 29), (19.8, 22), (20.8, 14.4), (25, 9.4), (31, 7), (37.6, 7.4), (43, 11), (45.8, 17), (45.6, 24), (44.4, 29), (43.6, 23), (42, 18.6), (38, 16.4), (33, 16.6), (28.6, 16.8), (25, 19), (23.2, 23)], "r")
+    p.shape([(43, 12), (47, 18), (45.6, 29), (44, 25), (43.4, 18)], "n", hair)
+    p.strands("R", hair, [(22, 18), (25, 12.4), (30, 9.6)], [(32, 13.4), (36, 10.6)])
+    p.strands("n", hair, [(24, 16), (28, 11.6), (33, 9)], [(30, 15), (34, 11.6), (39, 10.6)])
+    p.stamp(25, 6, "...r..rr..r....", ".rrrr.rrrrrr.r.")
+
+
+def mart(p):
+    white_polo(p, BROWN, 0.97, 57)
+    face = head(p, BROWN, [(27, 14), (40, 14), (43.4, 19.6), (44, 26.6), (43, 33.4), (40.8, 38.8), (37, 43), (33, 44.6), (29, 43), (25.2, 38.8), (23, 33.4), (22.2, 26.6), (23, 19.6)], (20.8, 45.6), 28)
+    beard = p.shape([(28.4, 40.6), (33, 41.6), (37.6, 40.6), (36.6, 44), (33, 46), (29.4, 44)], "n", face)
+    p.strands("r", beard, [(31, 42.6), (35, 42.6)])
+    nose(p, BROWN)
+    p.stamp(28, 33, ".222..222.")
+    mouth(p, BROWN, GRIN, 34)
+    heavy_brows(p, 20)
+    p.eyes(26, 36, 24, "r", under="3")
+    hair = p.shape([(22, 28), (20.6, 21), (21.6, 14), (26, 9.6), (32, 7), (38, 6.6), (43.4, 8.8), (47.6, 12.4), (48.6, 16.4), (46.6, 21.6), (45, 28), (44, 22), (41, 17.4), (36, 15.8), (31.6, 17.4), (27, 18.4), (24.2, 21.6), (23, 26)], "n")
+    p.shape([(44, 10), (49, 14), (46, 27), (44.4, 24), (44, 17)], "k", hair)
+    p.strands("m", hair, [(22.6, 18), (26, 12.4), (32, 9)], [(27, 16.4), (31, 11.4), (38, 8.6)], [(32.6, 15.4), (37, 11.4), (43, 11)], [(39, 15.4), (43, 14), (46.6, 15)])
+    p.strands("g", hair, [(25, 15.4), (29, 11)], [(31, 14), (35, 10.6)], [(38, 13), (42, 12)])
+    p.stamp(43, 6, "..n..", "nnnn.", ".nnnn")
+    spectacles(p, ROUND, "k", "k", 22, left=22, right=34)
+
+
+def ramon(p):
+    shirt = torso(p, "wss", 1.02)
+    p.shape([(4, 72), (5, 60), (10, 55), (22, 50), (44, 50), (46, 72)], "w", shirt)
+    back = p.shape([(22, 26), (44, 26), (44, 35), (41, 40), (25, 40), (22, 35)], "k")
+    neck = throat(p, BROWN, 24.4, 41.6, 50, 55)
+    # A plain band instead of a collar
+    for tint, side in (("w", list), ("s", flipped)):
+        band = p.shape(side([(22.6, 43), (20.8, 46), (24, 51.6), (32.6, 57.6), (33, 54.6), (27, 50), (24.4, 45.6)]), tint)
+        p.ring(band, "h", shirt | neck)
+    p.strands("h", shirt, [(33, 57), (33, 66)]); p.stamp(34, 59, "G"); p.stamp(34, 62, "G")
+    head(p, BROWN, [(27, 13), (39, 13), (43.2, 18.6), (44.6, 26), (44.2, 33.4), (42, 39.4), (38, 43.2), (33, 44.4), (28, 43.2), (24, 39.4), (21.8, 33.4), (21.4, 26), (22.8, 18.6)], (None, None))
+    nose(p, BROWN, broad=1)
+    mouth(p, BROWN, GRIN, 34)
+    heavy_brows(p, 21)
+    p.eyes(26, 36, 24, "r", under="3")
+    hair = p.shape([(23.4, 36), (20.8, 33.4), (19.4, 27), (19, 19), (21.6, 12.4), (27, 7.8), (33, 6.2), (39.6, 7.6), (45, 12), (47, 19), (46.8, 27.4), (45, 33.4), (42.8, 36), (44, 30), (43.8, 24.6), (41.4, 19), (37, 14.8), (32.4, 13), (28.6, 16.4), (24.8, 21), (22.8, 27), (22.8, 32)], "n")
+    p.shape([(43.6, 11), (49, 19), (46.8, 36), (44, 37), (45, 27), (44, 19)], "k", hair)
+    p.strands("r", hair, [(32, 8.6), (26, 12.4), (22, 19), (20.6, 28), (22, 35)], [(31, 11.4), (26.6, 15.6), (22.6, 23)], [(35, 9), (41, 13), (45, 21), (45.6, 30)])
+    p.strands("R", hair, [(29, 9.4), (24, 14), (21.4, 21)], [(36, 11.4), (40.4, 15.4)])
+    p.strands("k", hair, [(33, 7.4), (32.6, 11.6)], [(29, 13), (24.4, 18.6), (21.8, 26)])
+
+
+def lal(p):
+    shirt = torso(p, "wiV", 1.0, -1)
+    p.shape([(46, 47), (68, 50), (68, 72), (47, 72), (49, 60)], "T", shirt)
+    neck = throat(p, TAN, 24, 42, 51, 56)
+    collar(p, "iiV", "V", shirt | neck, 56.6)
+    p.strands("w", None, [(22, 47), (20.8, 50.4), (23, 53.6)])
+    face = head(p, TAN, [(25, 16), (41, 16), (44, 21), (44.8, 28), (44.2, 35), (42, 40.6), (38, 44.6), (33, 45.8), (28, 44.6), (24, 40.6), (21.8, 35), (21.2, 28), (22, 21)], (19.8, 46.2), 29)
+    nose(p, TAN, 27, broad=1)
+    beard = p.shape([(26, 35), (28.4, 36), (28.6, 40), (30.6, 41.4), (33, 40.6), (35.4, 41.4), (37.4, 40), (37.6, 36), (40, 35), (40.2, 41), (37.4, 45.4), (33, 47), (28.6, 45.4), (25.8, 41)], "n", face)
+    p.strands("m", beard, [(28, 42), (31, 43.6)], [(34, 44), (37, 42.4)])
+    p.stamp(26, 33, "...nnn..nnn...", ".nnnnnnnnnnnn.", "nnn........nnn")
+    p.stamp(28, 36, ".11111111.", "..llllll..", "....nn....", "....nn....")
+    # Dark sunglasses, with the sky in them
+    p.stamp(20, 24, "kkkkkkkkkkkkkkkkkkkkkkkkkk", "kkvVVvkkkkkk..kkkVVvkkkkkk", "..kvVvkkkkkk..kkkvVvkkkkk.", "..kkvkkkkkkk..kkkkvkkkkkk.", "..kkkkkkkkk....kkkkkkkkk..", "...kkkkkkk......kkkkkkk...")
+    cap = p.shape([(20.4, 23), (20.6, 16.6), (23.6, 10.6), (29, 7), (36, 6.6), (42, 9.8), (45.4, 15.6), (46, 23), (40, 19.4), (33, 18), (26, 19.4)], "g")
+    p.shape([(40, 8), (47, 15), (47, 24), (43.4, 21), (42.6, 14)], "m", cap)
+    p.shape([(25, 12), (30, 8.8), (33, 8.8), (28, 12), (25, 17), (23, 18)], "G", cap)
+    p.strands("m", cap, [(33.6, 7), (33.8, 12), (33.4, 18)], [(27, 9), (24.4, 14), (24, 19)])
+    brim = p.shape([(18.6, 25), (20.6, 20.6), (26, 17.6), (33, 16.8), (40, 17.6), (45.4, 20.6), (47.4, 25), (43, 23.4), (33, 21.8), (23, 23.4)], "m")
+    p.strands("G", brim, [(20.6, 22), (26, 18.8), (33, 17.8), (38, 18.4)])
+    p.ring(brim, "k", cap | face)
+
+
+# ---- Two heroes from their profile pictures ----
+
+def lauren(p):
+    shirt = torso(p, "wws", 0.94, 1)
+    p.strands("s", shirt, [(18, 57), (22, 62)], [(27, 58), (30, 65)])
+    back = p.shape([(25, 14), (43, 14), (46, 48), (42, 52), (25, 52), (20, 48)], "n")
+    neck = throat(p, FAIR, 26, 40.4, 53)
+    p.ring(neck, "h", shirt)
+    p.strands("O", None, [(27, 48), (29.6, 53), (32.6, 57)], [(39, 48), (36.4, 53), (33.4, 57)])
+    p.stamp(31, 57, ".OO.", "OyyO", "OyYO", ".OO.")
+    head(p, FAIR, [(28, 13), (38, 13), (42.4, 18), (44, 25), (43.4, 32.4), (41, 38), (37, 41.8), (33, 43), (29, 41.8), (25, 38), (22.6, 32.4), (22, 25), (23.6, 18)], (None, None))
+    nose(p, FAIR)
+    p.stamp(28, 34, "2........2", ".1DllllD1.", "..DDDDDD..", "...llll...", "....33....")
+    p.brows(26, 36, 20, "R", "R")
+    p.eyes(26, 36, 24, "b", lashes=True)
+    hair = p.shape([(33, 13.2), (28.4, 15), (24.8, 19.6), (23.2, 26), (23.6, 33), (26, 39), (27.4, 45), (27, 51), (29, 56), (24, 58), (18, 56), (14.6, 51), (15.6, 45), (17.6, 40), (17, 34.6), (18.6, 28), (18.4, 21), (21.4, 13.6), (26.6, 8.8), (33, 6.6), (39.4, 8.2), (44.6, 12.8), (47.6, 20), (47.8, 27), (50, 33), (49.4, 39), (52, 45), (51.6, 51), (48, 56), (42, 58), (38.6, 55.6), (40.4, 50), (39.8, 44), (42, 38), (43.8, 32), (43.6, 25), (41.6, 18.6), (37.4, 14.6)], "r")
+    p.shape([(45, 13), (49, 24), (52, 34), (54, 48), (49, 57), (44, 58), (47, 48), (45.6, 38), (46.6, 27)], "n", hair)
+    p.strands("b", hair, [(31, 8.8), (25, 13), (21.4, 20), (21.6, 27), (19.8, 34), (21, 40), (18, 46), (18.4, 52)], [(36, 9), (41.6, 13), (45, 20), (45.2, 27), (47, 34), (45, 40), (47.4, 46), (46, 53)])
+    p.strands("R", hair, [(31.4, 11), (27, 14.4), (23.4, 20), (22, 28), (22.6, 35), (24, 41), (22, 47), (23.4, 54)], [(37, 11.4), (41.6, 16), (44.6, 23)], [(43.4, 40), (42, 46), (43.4, 53)])
+    p.strands("n", hair, [(20.4, 24), (18.6, 31), (19.6, 37), (17, 43)], [(25, 43), (24.6, 50), (26, 56)])
+    spectacles(p, (".########.", "##########", "#........#", "#........#", "#........#", "##......##", ".########."), "k", "k", 22, left=22, right=34)
+
+
+def ali(p):
+    top = torso(p, "VvM", 0.98)
+    back = p.shape([(25, 14), (43, 14), (47, 50), (42, 54), (25, 54), (19, 50)], "r")
+    neck = throat(p, FAIR, 26, 40.4, 53)
+    p.ring(neck, "m", top); p.strands("V", top, [(26, 55), (33, 56.6), (40, 55)])
+    head(p, FAIR, [(28, 13), (38, 13), (42.6, 18), (44.4, 25), (44, 32.4), (41.6, 38), (37.4, 41.8), (33, 43), (28.6, 41.8), (24.4, 38), (22, 32.4), (21.6, 25), (23.4, 18)], (None, None))
+    nose(p, FAIR)
+    mouth(p, FAIR, GRIN, 34)
+    p.brows(26, 36, 21, "R", "R")
+    p.eyes(26, 36, 24, "b", lashes=True)
+    hair = p.shape([(33.6, 12.4), (28.4, 15), (24.8, 20), (23, 27), (23.4, 34), (25.6, 40), (26.6, 48), (27.6, 57), (28.6, 70), (9, 70), (10, 60), (13.6, 51), (17, 42), (18.4, 32), (19.2, 23), (22.6, 14.6), (27.6, 9.6), (33.4, 7.8), (39.6, 9.2), (44.6, 14), (47.8, 22), (48.8, 32), (50.4, 42), (54, 51), (57, 60), (57.6, 70), (38.6, 70), (39.4, 57), (40, 48), (41.4, 40), (43.8, 34), (44.2, 27), (42.4, 20), (38.6, 15)], "R")
+    p.shape([(46, 16), (50, 30), (52, 42), (59, 58), (60, 72), (49, 72), (49, 54), (46.4, 42), (46.8, 28)], "r", hair)
+    p.strands("o", hair, [(32, 9.6), (26, 13.4), (22, 21), (20.8, 32), (19, 43), (15, 54), (13, 65)], [(31, 12), (26, 16.6), (22.8, 24)], [(24, 41), (23, 50), (20, 58), (19.4, 66)], [(36, 9.8), (41.4, 13.6), (45, 21), (46, 31)], [(44, 40), (45, 50), (47.6, 58), (48, 66)])
+    p.strands("O", hair, [(28, 11.6), (23.6, 17), (21.4, 25), (20.4, 35)], [(22, 45), (19.4, 54), (16.4, 63)], [(42.8, 44), (43, 53), (44.6, 63)])
+    p.strands("r", hair, [(33.8, 8.4), (33.6, 12)], [(24.6, 46), (25, 56), (23.6, 66)], [(17.4, 46), (12.6, 57)], [(41.6, 48), (41.4, 58), (42.4, 66)])
+
+
+MATES = [
+    pacholo, sean, cherry, john_joseph, royce, verdel, kim, kai, robert, nerisa, tim, benedict, ramzel, jacky_lou, cleo, dorothy, jc,
+    russell, mart, ramon, lal,
+]
+
+
+CREW = [
+    (jake, 0, 0), (sadie, -4, 1), (dana, 0, 1), (jenny, 0, 1), (cortney, 0, 1), (megan, 0, 0), (ben, -1, 0), (hannah, -1, 1),
+    (jesuscita, 0, 0), (lauren, 0, 0), (ali, 0, 0), (jack_frost, 0, 1), (nutcracker, 0, 0), (saint_nick, 0, 0), (krampus, 0, 2),
+]
+
+
+# ---- The wall behind everybody ----
+
+RIVETS = ((3, 15), (61, 15), (1, 23), (63, 23), (1, 39), (63, 39), (3, 47), (61, 47))
+RUST = ((61, 17), (61, 18), (1, 25), (1, 26), (1, 27), (63, 41), (63, 42))
+FLAKES = {"w": ((5, 12), (57, 11), (2, 34), (46, 1), (13, 5)), "s": ((9, 2), (52, 5), (61, 4), (62, 30), (4, 46), (59, 44), (24, 0)), "h": ((2, 6), (3, 20), (60, 21), (7, 50))}
+
+
+def wall():
+    """Dark steel plates with rivets and a little rust, a lamp's round light behind the head, and falling snow."""
     p = Picture()
-    p.paint({(x, y) for x in range(SIZE) for y in range(SIZE)}, "G")
+    everything = p.paint({(x, y) for x in range(SIZE) for y in range(SIZE)}, "g")
+    light = p.paint({(x, y) for x, y in everything if (x - 32) ** 2 + (y - 26.5) ** 2 < 25.6 ** 2}, "G")
+    seams = {(x, y) for x in range(SIZE) for y in (19, 43)} | {(x, y) for y in range(20, 43) for x in (4, 60)}
+    p.paint(seams - light, "m")
+    for x, y in RIVETS:
+        p.stamp(x, y, "G", "m")
+    p.paint(set(RUST), "R")
+    for colour, cells in FLAKES.items():
+        p.paint(set(cells), colour)
     return p
 
 
@@ -386,19 +1231,19 @@ def finished(back, front):
     return picture
 
 
-def crew(number):
-    draw, dx, dy = CREW[number]
+def portrait(draw, dx=0, dy=0):
     front = Picture(dx, dy)
     draw(front)
-    return finished(wall(number), front)
+    return finished(wall(), front)
 
 
 def main():
     root = pathlib.Path(__file__).resolve().parent.parent
     folder = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else root / "web" / "photos"
     folder.mkdir(parents=True, exist_ok=True)
-    for number in range(len(CREW)):
-        crew(number).save(folder / f"{number}.webp", lossless=True, quality=100, method=6)
+    everybody = {f"{i}": who for i, who in enumerate(CREW)} | {f"mate-{i}": (who,) for i, who in enumerate(MATES)}
+    for name, who in everybody.items():
+        portrait(*who).save(folder / f"{name}.webp", lossless=True, quality=100, method=6)
 
 
 main()

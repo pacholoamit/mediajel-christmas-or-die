@@ -149,7 +149,7 @@ window.MJ = window.MJ || {};
     /** A punch card with a hole for every rank, or a gift with a ribbon around it. */
     function card({ id, name, does, taken, most, brings }, i, hero) {
       const gift = MJ.isGift(id), sign = MJ.cardIcon(id), face = sign || hero === undefined ? icon(sign ?? 'burst') : `<img alt="" src="${app.heroFigure(hero)}" draggable="false">`;
-      const before = gift && taken > 0 ? `<span class="more">${taken === 1 ? 'Taken once' : `Taken ${taken} times`}</span>` : '';
+      const before = `<span class="more">Gift, ${taken === 0 ? 'counts once' : `${taken} so far`}</span>`;
       const ranks = gift ? before : `${MJ.ranks(taken, most, brings)}<span class="unseen">Rank ${taken} of ${most}.</span><span class="more${brings > 1 ? ' many' : ''}">+${brings} ${brings === 1 ? 'rank' : 'ranks'}</span>`;
       return `<li><button type="button" class="punch${gift ? ' gift' : ''}"><span class="face">${face}</span><b>${safe(name)}</b><span class="what">${safe(does)}</span><span class="ranks">${ranks}</span><kbd>${i + 1}</kbd></button></li>`;
     }
@@ -181,8 +181,10 @@ window.MJ = window.MJ || {};
 
     // ---- Something broke ----
 
-    function broken(message) {
-      show(el(`<section class="broken" role="alert"><h2>The game stopped</h2><p>Something went wrong inside it, and this town can't be saved.</p><pre>${safe(message)}</pre><button type="button" class="go">Load it again</button></section>`), '.go')
+    /** `town` when a game was going on, which is lost then. */
+    function broken(message, town) {
+      const [head, about, again] = town ? ['The game stopped', "<p>Something went wrong inside it, and this town can't be saved.</p>", 'Load it again'] : ["The game can't start", '', 'Try again'];
+      show(el(`<section class="broken" role="alert"><h2>${head}</h2>${about}<pre>${safe(message)}</pre><button type="button" class="go">${again}</button></section>`), '.go')
         .querySelector('.go').addEventListener('click', () => location.reload());
     }
 

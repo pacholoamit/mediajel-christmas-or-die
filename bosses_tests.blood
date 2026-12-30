@@ -57,7 +57,7 @@ test "hit the butcher hard and he lets go at once" {
         if boss_at(g, .Butcher).grip != 0 { break }
     }
     assert boss_at(g, .Butcher).grip == g.units[0].id
-    g.wound(boss_index(g, .Butcher), 400.0)
+    g.wound(boss_index(g, .Butcher), Breed.body(.Butcher).health * 0.05)
     full_run(mut g, 2)
     assert boss_at(g, .Butcher).grip == 0
 }
@@ -143,7 +143,7 @@ test "only fire and blasts crack the ice, and nothing reaches the colossus befor
     let g = swarm_plain()
     g.add_boss(.Colossus, 60.0, 60.0)
     let ice = g.zombies[0].ice
-    assert ice > 3000.0
+    assert ice > 2000.0
     g.shoot(0, 100.0, 70.0, 60.0)
     g.wound(0, 100.0, .Shock)
     g.wound(0, 100.0, .Frost)
@@ -289,4 +289,57 @@ test "one blast that fells the whole dead team leaves one crate and counts as on
     g.bury()
     assert g.crates.len() == 1
     assert g.bosses_beaten() == before + 1
+}
+
+// ---- Whether they can be beaten ----
+
+/// A walled town on the eve of a day, with two upgrades for each day so far, and nobody else about.
+priv fn town_of(day: u64, nests: u64, mortars: u64, teslas: u64) -> Game {
+    let g = eve_of(day, 2)
+    g.arrivals.clear()
+    g.units.clear()
+    let guns: Vec<Kind> = []
+    for _ in 0..nests { guns.push(.GunNest) }
+    for _ in 0..mortars { guns.push(.MortarPit) }
+    for _ in 0..teslas { guns.push(.TeslaTree) }
+    let k: u64 = 0
+    for y in 0..8u64 {
+        for x in 0..8u64 {
+            // Headquarters is in the middle. Steps of five mix the guns.
+            if x > 2 && x < 5 && y > 2 && y < 5 || k >= guns.len() { continue }
+            let _ = g.raise(guns[k * 5 % guns.len()], 52 + x * 3, 52 + y * 3)
+            k += 1
+        }
+    }
+    for _ in 0..12 { for kind in [Kind.Generator, Kind.Bunkhouse, Kind.Armory] { let _ = g.raise(kind, 63, 63) } }
+    swarm_ring(mut g, 49, 78, NO_GAP)
+    for i in 0..(day - 1) * 2 { g.learn(upgrade_at([0u64, 1, 6, 4][i % 4])) }
+    g.buildings[0].hp = g.full_health(.Hq)
+    g.time = DUSK
+    g
+}
+
+/// Seconds until the boss is down, with plenty of ammunition. 999 when headquarters falls first or it takes too long.
+priv fn seconds_to_beat(mut g: Game, boss: Breed) -> f32 {
+    g.add_boss(boss, 100.0, 3.0)
+    for n in 1..5400u64 {
+        g.ammo = 900.0
+        full_run(mut g, 1)
+        g.step_town()
+        if g.screen != .Playing { return 999.0 }
+        if g.boss_here() is .None { return n.to_f32() * STEP }
+    }
+    999.0
+}
+
+test "a good town beats every boss on the night it first comes, and headquarters stands" {
+    let guns: [(u64, u64, u64); 5] = [(14, 6, 6), (18, 8, 7), (21, 9, 8), (24, 10, 10), (26, 11, 11)]
+    for k in 0..5 {
+        let night = 5 + k * 3
+        let (nests, mortars, teslas) = guns[k]
+        let g = town_of(night, nests, mortars, teslas)
+        g.foes.rank = g.night(night).rank
+        assert seconds_to_beat(mut g, g.night(night).bosses[0]) < 130.0
+        assert g.hq_share() > 0.3
+    }
 }

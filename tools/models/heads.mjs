@@ -55,26 +55,32 @@ export function skull(shape, angle, h, off = 0) {
   return [AXIS + (reach * curve(c, 0.86) + off * c) * SIZE, level(shape, h), (side * jaw * (shape.wide ?? 1) * curve(s, 0.86) + off * s) * SIZE]
 }
 
+/** Two triangles for each field of a grid of points, as [row, column], and for each point the sum of what faces it. */
+function weave(rows, across, flip) {
+  const sum = rows.map((r) => r.map(() => [0, 0, 0]))
+  const tris = []
+  const lay = (tri) => {
+    const [p, q, r] = tri.map(([y, x]) => rows[y][x])
+    const w = cross(sub(q, p), sub(r, p))
+    if (Math.hypot(...w) < 1e-9) return
+    tris.push(tri)
+    for (const [y, x] of tri) sum[y][x] = add(sum[y][x], w)
+  }
+  for (let j = 0; j + 1 < rows.length; j++) {
+    for (let i = 0; i < across; i++) {
+      const next = (i + 1) % rows[0].length
+      const [a, b, c, d] = [[j, i], [j, next], [j + 1, next], [j + 1, i]]
+      for (const t of [[b, a, d], [b, d, c]]) lay(flip ? [t[0], t[2], t[1]] : t)
+    }
+  }
+  return { tris, sum }
+}
+
 /** A smooth surface through rows of points, each row running towards +Z and the rows running upwards. `facing(i, j)` may
  * give a point its normal, so that two surfaces can meet without a crease. */
 export function sheet(m, rows, color, { closed = false, flip = false, facing = () => null, bend = (n) => n } = {}) {
   const n = rows[0].length
-  const at = (j, i) => rows[j][i % n]
-  const sum = rows.map((r) => r.map(() => [0, 0, 0]))
-  const tris = []
-  for (let j = 0; j + 1 < rows.length; j++) {
-    for (let i = 0; i < n - (closed ? 0 : 1); i++) {
-      const [a, b, c, d] = [[j, i], [j, (i + 1) % n], [j + 1, (i + 1) % n], [j + 1, i]]
-      for (const t of [[b, a, d], [b, d, c]]) {
-        const tri = flip ? [t[0], t[2], t[1]] : t
-        const [p, q, r] = tri.map(([y, x]) => at(y, x))
-        const w = cross(sub(q, p), sub(r, p))
-        if (Math.hypot(...w) < 1e-9) continue
-        tris.push(tri)
-        for (const [y, x] of tri) sum[y][x] = add(sum[y][x], w)
-      }
-    }
-  }
+  const { tris, sum } = weave(rows, closed ? n : n - 1, flip)
   const first = m.verts
   rows.forEach((r, j) => r.forEach((p, i) => m.vertex(p, facing(i, j) ?? bend(norm(sum[j][i])), color(i, j))))
   for (const t of tris) m.idx.push(...t.map(([y, x]) => first + y * n + x))

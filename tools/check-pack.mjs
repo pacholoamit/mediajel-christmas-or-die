@@ -102,25 +102,31 @@ function frameOf(m, frame) {
 /** How far the average point moves between two frames. */
 const step = (a, b) => a.reduce((s, p, i) => s + Math.hypot(...p.map((v, k) => v - b[i][k])), 0) / a.length
 
-function checkClips(name, m) {
+/** A clip that repeats must end where it begins. */
+function checkLoop(name, m, i) {
+  const c = m.anim.clips[i]
+  expect(c.frames >= 8 && c.frames <= 16 && c.fps > 0, `${name} ${CLIPS[i]}: ${c.frames} frames at ${c.fps}`)
+  if (CLIPS[i] === 'fall') return
+  const frames = Array.from({ length: c.frames }, (_, k) => frameOf(m, c.first + k))
+  const steps = frames.map((f, k) => step(f, frames[(k + 1) % c.frames]))
+  const usual = Math.max(...steps.slice(0, -1))
+  expect(steps.at(-1) <= usual * 1.6 + 0.004, `${name} ${CLIPS[i]}: jumps when it starts again (${steps.at(-1).toFixed(3)} against ${usual.toFixed(3)})`)
+}
+
+function checkAnimation(name, m) {
   if (!m.anim) return expect(false, `${name}: has no animation`)
-  const { clips, offset } = m.anim
+  const { clips, offset } = m.anim, before = faults.length
   expect(clips.length === CLIPS.length, `${name}: ${clips.length} clips instead of ${CLIPS.length}`)
   const total = clips.reduce((n, c) => Math.max(n, c.first + c.frames), 0)
   expect(offset % 2 === 0 && offset + total * m.verts * 8 <= bin.length, `${name}: animation runs past the end`)
-  clips.forEach((c, i) => {
-    expect(c.frames >= 8 && c.frames <= 16 && c.fps > 0, `${name} ${CLIPS[i]}: ${c.frames} frames at ${c.fps}`)
-    if (CLIPS[i] === 'fall') return
-    const frames = Array.from({ length: c.frames }, (_, k) => frameOf(m, c.first + k))
-    const steps = frames.map((f, k) => step(f, frames[(k + 1) % c.frames]))
-    const usual = Math.max(...steps.slice(0, -1))
-    expect(steps.at(-1) <= usual * 1.6 + 0.004, `${name} ${CLIPS[i]}: jumps when it starts again (${steps.at(-1).toFixed(3)} against ${usual.toFixed(3)})`)
-  })
+  if (faults.length > before) return // there is nothing to read
+  CLIPS.forEach((_, i) => checkLoop(name, m, i))
+  checkBody(name, m)
 }
 
 function checkBody(name, m) {
   const idle = boundsOf(frameOf(m, 0))
-  const tall = { brute: [1.3, 1.65], krampus: [3, 4.2], ram: [1, 1.5], grave_elf: [0.75, 1], butcher: [2.1, 2.7], dead_reindeer: [1.4, 2.1], colossus: [3.5, 4.8], choir_queen: [2.1, 3.1] }[name] ?? [0.85, 1.35]
+  const tall = { brute: [1.3, 1.65], krampus: [3, 4.2], ram: [1, 1.5], grave_elf: [0.75, 1], butcher: [2.1, 2.7], dead_reindeer: [1.4, 2.1], colossus: [3.5, 4.8], choir_queen: [2.1, 3.1], krampus_turned: [1.1, 1.5] }[name] ?? [0.85, 1.35]
   expect(idle.hi[1] >= tall[0] && idle.hi[1] <= tall[1], `${name}: ${idle.hi[1].toFixed(2)} tall`)
   expect(Math.abs(idle.lo[1]) < 0.08 * idle.hi[1], `${name}: feet at ${idle.lo[1].toFixed(2)}`)
   const attack = m.anim.clips[3]
@@ -139,9 +145,10 @@ function checkTriangles(name, m) {
   if (undead) expect(lower.length === 1 && lower[0] <= TRIANGLES.zombie[1], `${name}: lower level has ${lower} triangles`)
 }
 
-function checkMesh(name) {
+function checkMesh([id, name]) {
   const m = pack.meshes[name]
   if (!m) return expect(false, `${name}: missing`)
+  expect(m.id === Number(id), `${name}: has the number ${m.id}, not ${id}`)
   const before = faults.length
   expect(m.base + m.verts <= pack.vertices.count, `${name}: vertices run past the end`)
   for (const range of [m, ...m.lod]) checkRange(name, m, range)
@@ -149,11 +156,7 @@ function checkMesh(name) {
   const all = checkVertices(name, m)
   const bounds = boundsOf(all.map((v) => v.p))
   checkTriangles(name, m)
-  if (ZOMBIES.includes(name) || PEOPLE.includes(name)) {
-    checkClips(name, m)
-    if (m.anim) checkBody(name, m)
-    return
-  }
+  if (ZOMBIES.includes(name) || PEOPLE.includes(name)) return checkAnimation(name, m)
   expect(m.anim === null, `${name}: should stand still`)
   checkWinding(name, m, all)
   checkSize(name, bounds)
@@ -185,7 +188,7 @@ function checkTextures() {
   return size
 }
 
-for (const name of Object.values(MESHES)) checkMesh(name)
+Object.entries(MESHES).forEach(checkMesh)
 const textures = checkTextures()
 expect(Object.keys(pack.meshes).length === Object.keys({ ...MESHES, ...ALSO }).length, 'pack: number of meshes differs from the contract')
 expect(bin.length <= PACK_LIMIT, `pack.bin: ${bin.length} bytes`)

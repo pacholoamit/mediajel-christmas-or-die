@@ -215,6 +215,9 @@ const TITLE_STREAM: u64 = 3
 /// Seconds until something that fell stands again, and the share of health everything gets back per second.
 const TITLE_REBUILD: f32 = 5.0
 const TITLE_MEND: f32 = 0.03
+/// Seconds, on average, until Krampus shows up, and until somebody knocked out stands up again.
+const TITLE_KRAMPUS: f32 = 60.0
+const TITLE_FAINT: f32 = 12.0
 
 /// Half the width of the fort, and how far its cut corners reach, from the middle of headquarters.
 const FORT_HALF: f32 = 17.0
@@ -305,7 +308,14 @@ priv fn calendar_hold_title(mut g: Game) {
     if g.buildings.is_empty() { return }
     g.news.clear()
     g.ammo = g.ammo_store()
+    // What a Krampus leaves here would pile up, and so would the runners his bell calls.
+    g.crates.retain { c => !c.prize }
+    g.arrivals.clear()
     if g.zombies.len() < TITLE_CROWD { for _ in 0..TITLE_STREAM { title_add_zombie(mut g, 50.0, 61.0) } }
+    if g.random() < STEP / TITLE_KRAMPUS && !g.zombies.any({ z => z.breed == .Krampus }) {
+        let (x, y) = calendar_edge_spot(mut g, side_at(g.random_below(4)))
+        g.add_zombie(.Krampus, x, y, .Walking)
+    }
     for i in 0..g.buildings.len() {
         let b = g.buildings[i]
         let full = g.full_health(b.kind)
@@ -317,9 +327,7 @@ priv fn calendar_hold_title(mut g: Game) {
             town_put_up(mut g, i, b.kind, b.x, b.y)
         }
     }
-    let down: u64 = 0
-    for u in g.units { if u.out { down += 1 } }
-    if down == g.units.len() { g.wake_heroes() }
+    if g.units.any({ u => u.out }) && g.random() < STEP / TITLE_FAINT { g.wake_heroes() }
 }
 
 /// Whether nobody stands where this building was.

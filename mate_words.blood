@@ -57,10 +57,11 @@ pub fn Mate.card(m: Mate) -> Card {
     }
 }
 
-/// For the page: name, title, buff, skill, what it does, and 1 if it needs a spot on the ground. Empty when there's nobody.
+/// For the page: name, title, buff, skill, what it does, 1 if it needs a spot on the ground, and what they go by. Empty
+/// when there's nobody.
 pub fn mate_line(i: u64) -> str {
     if i >= MATE_COUNT { return "" }
     let c = mate_at(i).card()
     let aims = if mate_at(i).aims() { "1" } else { "0" }
-    "${c.name}$TAB${c.role}$TAB${c.buff}$TAB${c.skill}$TAB${c.does}$TAB$aims"
+    "${c.name}$TAB${c.role}$TAB${c.buff}$TAB${c.skill}$TAB${c.does}$TAB$aims$TAB${c.call}"
 }

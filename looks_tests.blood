@@ -24,3 +24,18 @@ test "a tunneler under the ground is only a mound, and a leaping krampus is up i
     assert v.racks[33].is_empty() && v.racks[59].is_empty()
     assert v.racks[35][2] > 2.0
 }
+
+test "a boss's health hangs over its head, however tall it is" {
+    let heights: Vec<f32> = []
+    for breed in [Breed.Butcher, Breed.Krampus, Breed.Colossus] {
+        let g = Game { screen: .Playing, seed: 1 }
+        g.zombies.push(Zombie { breed, x: 60.0, y: 60.0, hp: 5.0, full: 5.0 })
+        let v = View.new()
+        v.draw_swarm(g)
+        let highest: f32 = 0.0
+        for i in 0..v.sprites.len() / 12 { highest = std.f32.max(highest, v.sprites[i * 12 + 2]) }
+        heights.push(highest)
+    }
+    assert heights[0] < heights[1] && heights[1] < heights[2]
+    assert heights[2] > 4.6
+}

@@ -61,7 +61,7 @@ const plate = (m, at, w, h) => m.ink(0x6fb4d6, 'ice', { glow: 26, vary: 0.12 }).
 })
 const branch = (m, a, b, r = 0.014) => m.ink(0x3f2f22, 'planks', { vary: 0.1 }).rod(a, b, r, 4, { r2: 0.002 })
 
-export const snowTorso = (m) => {
+const snowTorso = (m) => {
   ball(m, 0.03, 0.67, 0, 0.215, 0.92)
   plate(m, { x: 0.215, y: 0.69, rz: 0.1 }, 0.15, 0.13)
   for (const s of [-1, 1]) {
@@ -70,12 +70,12 @@ export const snowTorso = (m) => {
     branch(m, [-0.17, 0.955, s * 0.17], [-0.14, 1.12, s * 0.21])
   }
 }
-export const snowHips = (m) => {
+const snowHips = (m) => {
   ball(m, 0.03, 0.46, 0, 0.18, 0.85)
   m.ink(0x2b2622, 'rust').at({ x: 0.03, y: 0.5 }, () => m.lathe([{ y: 0, r: 0.186 }, { y: 0.03, r: 0.188 }], 9, { cap: false }))
 }
 /** A snowman's head under a dented drum, with coals that burn. */
-export const snowHead = (m) => {
+const snowHead = (m) => {
   ball(m, 0.1, 0.9, 0, 0.1)
   m.ink(0x6a4030, 'rust').at({ x: 0.09, y: 0.945, rz: -0.12 }, () => {
     m.lathe([{ y: 0, r: 0.1 }, { y: 0.02, r: 0.093 }, { y: 0.14, r: 0.09 }, { y: 0.15, r: 0.075 }], 9)
@@ -143,7 +143,7 @@ export const organPipes = (m) => {
     m.ink(i % 2 ? 0xb98a34 : 0xd0a349, 'paint', { vary: 0.05 }).rod([-0.075, 0.6, z], [-0.13, y, z * 3.1], 0.021, 5, { r2: 0.026 })
     m.ink(0x140d08, 'plain', { vary: 0 }).rod([-0.13, y, z * 3.1], [-0.1305, y + 0.004, z * 3.13], 0.026, 5, { r2: 0.001 })
   })
-  m.ink(0x4a2a63, 'canvas', { vary: 0.03 }).at({ x: 0.03, s: [0.92, 1, 1.05] }, () => m.lathe([{ y: 0.6, r: 0.15 }, { y: 0.68, r: 0.132 }, { y: 0.752, r: 0.075 }], 9, { cap: false }))
+  m.ink(0xd6cfc4, 'canvas', { vary: 0.03 }).at({ x: 0.03, s: [0.92, 1, 1.05] }, () => m.lathe([{ y: 0.6, r: 0.15 }, { y: 0.68, r: 0.132 }, { y: 0.752, r: 0.075 }], 9, { cap: false }))
   m.ink(0xc79a3c, 'paint').at({ x: 0.03, s: [0.92, 1, 1.05] }, () => m.lathe([{ y: 0.588, r: 0.154 }, { y: 0.605, r: 0.154 }], 9, { cap: false }))
 }
 

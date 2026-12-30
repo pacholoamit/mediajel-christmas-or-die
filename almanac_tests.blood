@@ -9,8 +9,9 @@ test "the page gets ten numbers for tonight and for every night after it" {
     assert n[0] == 9.0 && n[1] == 24.0 && n[2] == night.total.to_f32() && n[3] == night.from.to_f32()
     assert n[4] == night.side.index().to_f32() && n[5] == -1.0 && n[6] == -1.0 && n[7] == 0.0
     assert n[8] == night.health && n[9] == night.pace
-    // Night 10: Krampus, every side, and the first Tunnelers.
-    assert n[10] == 10.0 && n[13] == 15.0 && n[15] == 3.0 && n[17] == 1024.0
+    // Night 10: the first Tunnelers. Night 11: the dead team, from every side.
+    assert n[10] == 10.0 && n[15] == -1.0 && n[17] == 1024.0
+    assert n[20] == 11.0 && n[23] == 15.0 && n[25] == Breed.index(.Reindeer).to_f32()
 }
 
 test "every kind has a name, says what it does and what helps" {

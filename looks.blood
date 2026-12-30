@@ -40,6 +40,16 @@ priv fn Breed.looks(b: Breed, luck: f32) -> Looks {
     }
 }
 
+/// How high above the ground a boss's health is shown.
+priv fn Breed.top(b: Breed) -> f32 {
+    match b {
+        .Butcher => 3.1,
+        .ChoirQueen => 3.5,
+        .Colossus => 5.1,
+        _ => 4.0,
+    }
+}
+
 /// The model to draw, how large, and whether it's a stand-in.
 priv fn View.model(v: View, l: Looks) -> (u64, f32, bool) {
     if v.has(l.mesh) { (l.mesh, 1.0, false) } else { (l.stand_in, l.size, true) }
@@ -86,8 +96,9 @@ priv fn View.draw_zombie(mut v: View, g: Game, z: Zombie, x: f32, y: f32) {
     if z.grip != 0 { v.draw_chain(g, z, x, y) }
     if z.fire > 0.0 { v.draw_flame(x, y, z.breed.body().radius * size, g.wall + z.luck * 9.0) }
     if boss && z.breed != .Reindeer {
-        v.bar(x, y, 4.0 + z.lift(), 2.6, z.hp / z.full, false)
-        if z.ice > 0.0 { v.bar(x, y, 4.3 + z.lift(), 2.6, z.ice / (z.full * ICE), true) }
+        let above = z.breed.top() + z.lift()
+        v.bar(x, y, above, 2.6, z.hp / z.full, false)
+        if z.ice > 0.0 { v.bar(x, y, above + 0.3, 2.6, z.ice / (z.full * ICE), true) }
     }
 }
 

@@ -12,7 +12,6 @@ window.MJ = window.MJ || {};
   const MOST_BURSTS = 12;      // then only the drips go on, so that the name stays readable
   const LIQUID = 0, FILM = 1, RUN = 2;
 
-  const clamp = (v, a = 0, b = 1) => (v < a ? a : v > b ? b : v);
   const mix = (a, b, t) => a + (b - a) * t;
 
   /** The same dice every time, so the stain is the one that was judged. */

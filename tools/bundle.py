@@ -1,5 +1,6 @@
 """Packs the page, its scripts, the compiled game, models, textures, photos and fonts into one index.html."""
 import base64
+import gzip
 import pathlib
 import re
 
@@ -13,6 +14,11 @@ def packed(path):
     return base64.b64encode(path.read_bytes()).decode()
 
 
+def squeezed(path):
+    """Gzipped, for main.js to unpack: the models are the largest part of the page."""
+    return base64.b64encode(gzip.compress(path.read_bytes(), 9, mtime=0)).decode()
+
+
 def data_tag(name, path):
     return f'<script type="application/octet-stream" id="{name}">{packed(path)}</script>'
 
@@ -23,7 +29,7 @@ def fonts():
 
 
 def data():
-    tags = [data_tag("wasm", ROOT / "out" / "game.wasm"), data_tag("pack-bin", WEB / "pack.bin")]
+    tags = [data_tag("wasm", ROOT / "out" / "game.wasm"), f'<script type="application/octet-stream" id="pack-bin">{squeezed(WEB / "pack.bin")}</script>']
     tags.append(f'<script type="application/json" id="pack">{(WEB / "pack.json").read_text()}</script>')
     for path in sorted((WEB / "textures").glob("*.webp")):
         layer = path.stem.split("-")[0]

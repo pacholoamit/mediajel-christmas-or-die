@@ -28,6 +28,15 @@ pub fn mj_start(h: u64, seed: u32, teams: [u8], me: u32, difficulty: u32) -> u32
     0
 }
 
+/// Says whose page this is, once a copy of somebody else's memory has been put in place. Answers 0, or 1 when nobody like
+/// that plays: then nothing happens. What the page told the old memory is gone, so it has to call `mj_own_cues` and
+/// `mj_model` again.
+@export("mj_me")
+pub fn mj_me(h: u64, me: u32) -> u32 {
+    let done = std.hot.with_box_mut<Stage, bool>(h) { s => s.hand_to(me.to_u64()) }
+    if done { 0 } else { 1 }
+}
+
 // ---- Time ----
 
 /// One step of the rules, also while a choice is open.

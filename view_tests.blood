@@ -181,3 +181,39 @@ test "a drone has a model of its own as soon as the page has it" {
     v.draw(g)
     assert drawn(v, 69) == 1 && v.sprites.len() < before
 }
+
+/// Where the size stands among an instance's numbers.
+const SCALE_AT: u64 = 4
+
+test "every legend is drawn as itself, at its full size" {
+    for i in 11..HERO_COUNT {
+        let v = View.new()
+        v.models = ALL_MODELS
+        v.draw(crowd(.Lead(hero_at(i)), 0))
+        assert drawn(v, 54 + i) == 1
+        assert v.racks[54 + i][SCALE_AT] == 1.0
+    }
+}
+
+test "until the page has the legends, others stand in for them" {
+    let mesh_of_stand_in = [48u64, 49, 48, 35]
+    for i in 11..HERO_COUNT {
+        let v = View.new()
+        v.draw(crowd(.Lead(hero_at(i)), 0))
+        assert drawn(v, 54 + i) == 0 && drawn(v, mesh_of_stand_in[i - 11]) == 1
+    }
+}
+
+/// How many lights there are around a hero.
+priv fn lights_of(hero: Hero, out: bool) -> u64 {
+    let g = crowd(.Lead(hero), 0)
+    g.units[0].out = out
+    let v = View.new()
+    v.draw(g)
+    v.lights.len() / 7
+}
+
+test "krampus the hero carries a red light, until he's knocked out" {
+    assert lights_of(.Krampus, false) == lights_of(.Jake, false) + 1
+    assert lights_of(.Krampus, true) == lights_of(.Jake, true)
+}

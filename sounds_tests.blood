@@ -1,0 +1,63 @@
+namespace mediajel_christmas
+
+/// Where the first call with this number came from, if there was one.
+priv fn heard(g: Game, kind: u64) -> Option<(f32, f32)> {
+    for c in g.calls { if c.0.to_u64() == kind { return .Some((c.1, c.2)) } }
+    .None
+}
+
+/// Lets a single zombie loose on a small town and answers how far from it the sound came, at the moment it came.
+priv fn sound_of(mut g: Game, kind: u64) -> f32 {
+    for _ in 0..2400 {
+        full_run(mut g, 1)
+        if heard(g, kind) is .Some((x, y)) {
+            let nearest: f32 = 999.0
+            for z in g.zombies { nearest = std.f32.min(nearest, std.f32.hypot(z.x - x, z.y - y)) }
+            return nearest
+        }
+    }
+    999.0
+}
+
+/// A closed ring of walls with a gun and a guard in it. Nobody shoots.
+priv fn small_town() -> Game {
+    let g = swarm_town()
+    swarm_ring(mut g, 54, 73, NO_GAP)
+    let _ = g.raise(.GunNest, 69, 63)
+    g.add_unit(.Guard, 70.0, 68.0, 0)
+    g.ammo = 0.0
+    for b in mut g.buildings { b.hp = 1.0e9 }
+    g
+}
+
+test "a spitter, a tunneler and a grave elf are heard where they are" {
+    let g = small_town()
+    g.add_zombie(.Spitter, 90.0, 64.0, .Walking)
+    assert sound_of(mut g, HEARD_SPIT) < 1.0
+    let g = small_town()
+    g.add_zombie(.Tunneler, 85.0, 64.0, .Walking)
+    assert sound_of(mut g, HEARD_DIG) < 1.0
+    let g = small_town()
+    g.corpses.push(Corpse { breed: .Shambler, x: 98.0, y: 64.0, heading: 0.0, luck: 0.5, age: 5.0 })
+    g.add_zombie(.GraveElf, 100.0, 64.0, .Walking)
+    assert sound_of(mut g, HEARD_RAISE) < 1.5
+}
+
+test "a shield rings when a bullet glances off, but not for every bullet, and not from behind" {
+    let g = swarm_plain()
+    for i in 0..5 { g.add_zombie(.RiotSanta, 60.0, 50.0 + 3.0 * i.to_f32(), .Walking) }
+    for z in mut g.zombies { z.heading = 0.0 }
+    g.shoot(4, 1.0, 50.0, 62.0)
+    assert g.calls.is_empty()
+    for i in 0..5 { for _ in 0..4 { g.shoot(i, 1.0, 70.0, 50.0 + 3.0 * i.to_f32()) } }
+    assert g.calls.len() == 1 && heard(g, HEARD_GLANCE) == .Some((60.0, 50.0))
+}
+
+test "every boss's trick has its own sound" {
+    for k in 0..BOSSES.len() {
+        let g = small_town()
+        g.add_boss(BOSSES[k], 92.0, 64.0)
+        assert sound_of(mut g, HEARD_BOSS + k) < 4.0
+        for other in 0..BOSSES.len() { assert other == k || heard(g, HEARD_BOSS + other) is .None }
+    }
+}

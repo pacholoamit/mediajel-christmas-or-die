@@ -1,0 +1,14 @@
+{
+  // tools/bundle.py joins the scripts and styles of the page in the order of its SCRIPTS list, and the tools below are
+  // run by hand with Node. That's where the code starts; no import statement leads there.
+  "entry": [
+    "web/{render,icons,career,title,hud,crew,report,screens,sound,bridge,input,main}.js",
+    "web/style.css",
+    "web/fonts/fonts.css",
+    "tools/{build-pack,check-pack,sheet}.mjs",
+    "tools/viewer.js",
+    "tests/page/{crew,controls,town,mornings,endless,title,touch,rack,statistics,cards}.mjs",
+    "tests/{run,page/run}.mjs",
+    "tests/tools/*.test.mjs"
+  ]
+}

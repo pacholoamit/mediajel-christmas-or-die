@@ -137,6 +137,7 @@ kbd { font: 700 .82rem/1 var(--tight-type); display: inline-grid; place-items: c
 .news { top: .6rem; left: var(--edge); width: min(18rem, 24vw); display: grid; gap: 3px; pointer-events: none !important; }
 .news li { justify-self: start; padding: .28rem .6rem .32rem; background: #171c1ee6; font-size: 1rem; line-height: 1.15; animation: arrive .25s ease-out; transition: opacity .5s; }
 .news li:last-child { background: #171c1ef7; color: #f1efe6; }
+.boss-here .news li:nth-last-child(n + 2) { display: none; }
 .news .old { opacity: 0; }
 @keyframes arrive { from { transform: translateX(-1rem); opacity: 0; } }
 
@@ -293,8 +294,6 @@ progress::-moz-progress-bar { background: var(--snow); }
 .slit { position: absolute; top: .35rem; left: 50%; width: 1.8rem; height: .34rem; margin-left: -.9rem; border-radius: .3rem; background: #191e20; }
 .photo { display: grid; place-items: center; aspect-ratio: 1; overflow: hidden; background: #6b7688; }
 .photo img { display: block; width: 100%; height: 100%; object-fit: cover; image-rendering: pixelated; }
-.nobody { background: #3a4246; color: #171c1e; }
-.nobody .icon { width: 78%; height: 78%; align-self: end; }
 .plate-of { background: var(--zinc); color: var(--snow); font: 800 1.15rem/1 var(--stencil); }
 .pass .name { margin: .35rem 0 .1rem; font-size: 1.12rem; line-height: 1; font-weight: 800; }
 .pass .photo { width: 100%; max-width: 6.2rem; }
@@ -305,19 +304,20 @@ progress::-moz-progress-bar { background: var(--snow); }
 .pass.picked { transform: translateY(.45rem); background-color: #efcd70; }
 .pass.picked::before { height: 2rem; top: -1.4rem; }
 .pass.locked { background: linear-gradient(#ffffff14, #0000 30%), #39454a; color: var(--snow); }
-.pass.locked .nobody { background: #242b2e; color: #4d5a5f; }
 .new { position: absolute; top: .1rem; right: .1rem; padding: .06rem .3rem .1rem; background: var(--blood); color: #fff; font: 800 .8rem/1 var(--plain-type); }
 .mates { display: grid; gap: .3rem; }
 .bench .mates { grid-template-columns: repeat(7, minmax(0, 1fr)); }
 .mate { position: relative; display: grid; grid-template: 1fr 1fr / 2.5rem 1fr; column-gap: .4rem; align-items: center; min-height: 2.9rem; padding: .2rem .35rem .2rem .2rem; text-align: left; font-size: .88rem; line-height: 1; background: linear-gradient(#ffffff17, #0002), var(--steel); box-shadow: inset 0 0 0 1px #ffffff1c, 0 .15rem .4rem #0008; transition: transform .16s ease-out; }
 .mate .photo { grid-row: 1 / 3; width: 2.5rem; }
 .mate b { align-self: end; font-weight: 800; font-size: 1.1rem; line-height: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mate .long { font-family: var(--tight-type); font-size: 1.05rem; }
 .mate span:last-of-type { align-self: start; color: var(--slush); }
 .mate.picked { background: var(--hazard); color: var(--ink); }
 .mate.picked span:last-of-type { color: var(--ink); }
 .mate.picked .plate-of { background: var(--ink); color: var(--hazard); }
 .mate.locked { background: #1d2325; color: #a9afab; box-shadow: inset 0 0 0 1px #ffffff12; }
-.mate .new { top: -.15rem; }
+/* On the corner, so that it never touches the name or the picture. */
+.dot { position: absolute; top: -.2rem; right: -.2rem; width: .6rem; height: .6rem; border-radius: 50%; background: #d92c1e; box-shadow: 0 0 0 2px #14181a; }
 .looked-at { outline: 2px solid var(--snow); outline-offset: 1px; }
 .file { align-self: start; max-height: 100%; overflow-y: auto; scrollbar-width: thin; padding: .9rem 1rem 1rem; color: var(--ink); font-size: 1.05rem; line-height: 1.18; background: linear-gradient(#ffffff40, #fff0 30%), var(--plain, none) center / 24rem, #cbc9bd; background-blend-mode: normal, multiply; box-shadow: 0 .5rem 1.4rem #000a; clip-path: polygon(1.2rem 0, 100% 0, 100% 100%, 0 100%, 0 1.2rem); }
 .who-is { display: grid; grid-template-columns: 7.4rem 1fr; gap: .9rem; align-items: center; margin-bottom: .7rem; }
@@ -430,7 +430,8 @@ button.seat:hover .photo { outline: 2px solid var(--snow); }
 .gift :is(b, .what) { background: #ece8da; margin-right: -.1rem; padding: 0 .55rem; }
 .gift b { padding-top: .4rem; }
 .gift .what { align-self: start; padding: .15rem .55rem .5rem; }
-.gift .ranks { grid-column: 2; border-top: 0; }
+.gift .ranks { grid-column: 2; border-top: 0; padding: .3rem 0 0; }
+.gift .more { margin-right: 1.6rem; padding: .14rem .55rem .2rem; background: #ece8da; }
 .punch:enabled:hover { transform: translateY(-.3rem); }
 .punch:focus-visible { outline: none; box-shadow: inset 0 0 0 .18rem var(--ink), inset 0 0 0 .42rem var(--hazard); }
 .punch.mine .next { background: var(--blood); }
@@ -455,7 +456,7 @@ button.seat:hover .photo { outline: 2px solid var(--snow); }
 .bars .boss i { background: #c4261c; }
 .bars b { font-weight: 700; }
 .bars small { position: absolute; top: calc(100% + .35rem); left: 0; right: 0; color: var(--slush); }
-.bars.tight b { display: none; }
+.bars.dense { gap: 1px; }
 .joined { display: flex; align-items: flex-start; gap: .6rem; margin: 0 0 1.1rem !important; padding: .6rem .8rem; background: var(--hazard); color: var(--ink); font-size: 1.1rem !important; line-height: 1.15; }
 .charts { display: grid; grid-template-columns: 1fr 1fr; gap: 1.8rem; margin-bottom: 1.6rem; }
 .charts .bars { margin: 0; }
@@ -463,6 +464,8 @@ button.seat:hover .photo { outline: 2px solid var(--snow); }
 .causes li { position: relative; display: flex; justify-content: space-between; gap: .6rem; padding: .16rem .5rem .2rem; background: linear-gradient(#59656a, #59656a) no-repeat 0 / var(--share) 100%, #20272a; font-weight: 700; font-size: 1.02rem; line-height: 1.15; }
 .taken { display: flex; flex-wrap: wrap; gap: .3rem; margin-bottom: 1.1rem; }
 .taken li { display: flex; align-items: center; gap: .3rem; padding: .22rem .5rem; background: #20272a; font-weight: 800; line-height: 1; }
+.long .taken { gap: .2rem; margin-bottom: .8rem; font-size: .9rem; }
+.long .taken li { padding: .16rem .36rem; }
 .row { display: flex; flex-wrap: wrap; gap: .6rem; }
 
 /* Pause */
@@ -491,6 +494,13 @@ button.seat:hover .photo { outline: 2px solid var(--snow); }
 
 /* Fifteen characters and three rows of contractors on a low screen. */
 @media (min-height: 501px) and (max-height: 780px) {
+  /* The statistics: three facts in a row and one cause fewer, as on a phone. */
+  .story > p { margin: .4rem 0 .8rem; }
+  .report dl { grid-template-columns: repeat(6, auto); gap: .1rem .8rem; margin-bottom: .8rem; font-size: 1.05rem; }
+  .report dl div:nth-child(even) dt { margin-left: 0; }
+  .report dl div:not(:nth-child(3n + 1)) dt { margin-left: .8rem; }
+  .bars { height: 7rem; }
+  .causes li:nth-child(5) { display: none; }
   .passes { gap: .85rem .4rem; padding-top: 1.05rem; }
   .pass { padding: 1.15rem .4rem .35rem; }
   .pass .photo { max-width: 4.7rem; }
@@ -503,6 +513,7 @@ button.seat:hover .photo { outline: 2px solid var(--snow); }
   .mate .photo { width: 1.9rem; }
   .mate .plate-of { font-size: .95rem; }
   .mate b { font-size: 1.02rem; }
+  .mate .long { font-size: .96rem; }
   .punch .ranks { gap: .45rem; padding-right: 1.5rem; }
   .holes { gap: .22rem; }
   .holes i { width: .85rem; height: .85rem; }
@@ -618,8 +629,7 @@ button.seat:hover .photo { outline: 2px solid var(--snow); }
   .door.led b { font-size: 1rem; }
   .bosses { top: 4.9rem; width: 18rem; }
   .bosses li { font-size: .98rem; padding: .2rem .5rem; }
-  .poster { top: 4.7rem; width: 16rem; }
-  #hud:has(.poster:not([hidden])) .news { display: none; }
+  .poster { top: 4.2rem; left: auto; right: var(--edge); width: 16rem; }
   .poster button { grid-template-columns: 3.8rem 1fr; font-size: .92rem; }
   .poster .picture { height: 4.2rem; }
   .poster b { font-size: 1.1rem; }
@@ -631,7 +641,12 @@ button.seat:hover .photo { outline: 2px solid var(--snow); }
   .report h3 { margin-bottom: .2rem; }
   .causes { gap: .2rem; }
   .causes li { padding-block: .08rem .12rem; }
+  .causes li:nth-child(5) { display: none; }
   .taken { margin-bottom: .5rem; }
+  .long .taken { margin-bottom: .4rem; font-size: .82rem; }
+  .long .charts { margin-bottom: 1.1rem; }
+  .long .story > p { margin: .25rem 0 .45rem; }
+  .long dl { margin-bottom: .4rem; }
   /* Next to the headline, so that nothing is ever under them. */
   .report { padding: .5rem 1.2rem; }
   .report .row { position: absolute; top: .5rem; right: 1.2rem; gap: .4rem; }

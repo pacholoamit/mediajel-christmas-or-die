@@ -81,8 +81,8 @@ export class Pack {
     this.animBytes = 0
   }
 
-  /** mesh: { pos, nor, col, mat, lods: [indices, fewer indices...], anim } */
-  add(name, mesh) {
+  /** mesh: { pos, nor, col, mat, lods: [indices, fewer indices...], anim }. `id` is the number the game knows it by. */
+  add(name, mesh, id) {
     const { vertices, lods } = mesh.anim ? plain(mesh) : weld(mesh)
     const base = this.vertices.length
     for (const v of vertices) this.vertices.push(v)
@@ -91,7 +91,7 @@ export class Pack {
       for (const i of l) this.indices.push(i + base)
       return { first, count: l.length }
     })
-    const entry = { ...ranges[0], lod: ranges.slice(1), base, verts: vertices.length, anim: null }
+    const entry = { id, ...ranges[0], lod: ranges.slice(1), base, verts: vertices.length, anim: null }
     if (mesh.anim) {
       const { bytes, scale, bias } = animationBytes(mesh.anim, vertices.length)
       entry.anim = { offset: this.animBytes, scale, bias, clips: mesh.anim.clips }

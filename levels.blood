@@ -88,10 +88,11 @@ pub fn Game.rank(g: Game, u: Upgrade, player: u64 = 0) -> f32 {
 
 // ---- Learning ----
 
-/// Experience from this level to the next: two or three levels a night. More players meet a bigger swarm.
+/// Experience from this level to the next: one or two levels a night, about as many as a morning's pick pays out. More
+/// players meet a bigger swarm.
 pub fn Game.next_level(g: Game) -> f32 {
     let level = g.level.to_f32()
-    let alone = std.f32.min(8.5 + 3.5 * level * level, 2200.0)
+    let alone = std.f32.min(8.5 + 3.0 * std.f32.pow(level, 2.5), 6000.0)
     (alone * (1.0 + LEVEL_SHARE * g.others().to_f32()) * g.with(.Pacholo, 0.88)).round()
 }
 

@@ -32,8 +32,8 @@ function muzzle([x, y, z]) {
 }
 
 /** A curved, ridged horn sweeping back and up. */
-function horn(m, side) {
-  m.ink(HORN, 'planks', { vary: 0.12 })
+export function horn(m, side, color = HORN) {
+  m.ink(color, 'planks', { vary: 0.12 })
   const points = [[0.035, 0.87, side * 0.034]]
   const radii = [0.03]
   for (let i = 0; i < 7; i++) {
@@ -62,20 +62,20 @@ const ringOf = (n, y, rx, rz, len, lean, phase = 0) => Array.from({ length: n },
   return [0.03 + Math.cos(a) * rx, y, Math.sin(a) * rz, len, lean]
 })
 
-function face(m) {
-  m.ink(0xffb020, 'plain', { glow: 255, vary: 0 })
+export function face(m, { eyes = 0xffb020, shaggy = true } = {}) {
+  m.ink(eyes, 'plain', { glow: 255, vary: 0 })
   for (const z of [-0.026, 0.026]) m.lump(0.103, 0.838, z, 0.0105, { seg: 5, rings: 2 })
   m.ink(0xd8ccb0, 'plain')
   for (const z of [-0.024, -0.008, 0.008, 0.024]) m.rod([0.148, 0.79, z], [0.153, 0.762, z], 0.007, 3, { r2: 0.001 })
   m.ink(0x7a1512, 'plain').rod([0.15, 0.772, 0], [0.2, 0.71, 0.012], 0.012, 4, { r2: 0.006 }).rod([0.2, 0.71, 0.012], [0.19, 0.63, 0.02], 0.007, 4, { r2: 0.001 })
-  shag(m, [[0.12, 0.775, 0, 0.12, 0.02], [0.1, 0.78, 0.034, 0.1, 0.02], [0.1, 0.78, -0.034, 0.1, 0.02], [-0.03, 0.87, 0, 0.14, 0.03], [0, 0.88, 0.05, 0.14, 0.04], [0, 0.88, -0.05, 0.14, 0.04]], 0x74604f)
+  if (shaggy) shag(m, [[0.12, 0.775, 0, 0.12, 0.02], [0.1, 0.78, 0.034, 0.1, 0.02], [0.1, 0.78, -0.034, 0.1, 0.02], [-0.03, 0.87, 0, 0.14, 0.03], [0, 0.88, 0.05, 0.14, 0.04], [0, 0.88, -0.05, 0.14, 0.04]], 0x74604f)
   // Ears
   m.ink(0x5e4c42, 'plain')
   for (const s of [-1, 1]) m.rod([0.03, 0.845, s * 0.058], [0.0, 0.87, s * 0.135], 0.018, 4, { r2: 0.002 })
 }
 
 /** Chain links from a to b, sagging. */
-function chain(m, a, b, sag, links) {
+export function chain(m, a, b, sag, links) {
   m.ink(0x6a6258, 'rust', { vary: 0.15 })
   for (let i = 0; i < links; i++) {
     const at = (k) => [0, 1, 2].map((n) => a[n] * (1 - k) + b[n] * k - (n === 1 ? sag * 4 * k * (1 - k) : 0))

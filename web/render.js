@@ -26,17 +26,6 @@ window.MJ = window.MJ || {};
   const ANIM_WIDTH = 2048;  // texels per row of the animation texture
   const FRAME_FLOATS = 172;
 
-  const NAMES = {
-    0: 'hq', 1: 'bunkhouse', 2: 'accounts', 3: 'generator', 4: 'armory', 5: 'wall', 6: 'gate', 7: 'gun_nest',
-    8: 'frost_cannon', 9: 'mortar_pit', 10: 'tesla_tree', 11: 'floodlight', 12: 'sentry', 13: 'nest_gun',
-    14: 'frost_head', 15: 'mortar_tube', 16: 'flood_head', 17: 'sentry_head', 20: 'pine_a', 21: 'pine_b', 22: 'rock',
-    23: 'wreck', 24: 'container', 25: 'crate', 26: 'pole', 27: 'fire_barrel', 28: 'ruin', 30: 'zombie_a',
-    31: 'zombie_b', 32: 'zombie_c', 33: 'runner', 34: 'brute', 35: 'krampus', 40: 'jake', 41: 'sadie', 42: 'dana',
-    43: 'jenny', 44: 'cortney', 45: 'megan', 46: 'ben', 47: 'hannah', 48: 'hooded', 49: 'guard', 50: 'gift_bomb',
-    51: 'shell', 52: 'sleigh', 53: 'companion', 54: 'bloater', 55: 'spitter', 56: 'caroler', 57: 'riot_santa', 58: 'ram',
-    59: 'tunneler', 60: 'grave_elf', 61: 'butcher', 62: 'dead_reindeer', 63: 'colossus', 64: 'choir_queen', 65: 'jack_frost',
-    66: 'nutcracker', 67: 'saint_nick', 68: 'krampus_turned', 69: 'drone',
-  };
   const FLOOD_HEAD = 16;
   const FIRE_BARREL = 27;
   /** The part that turns on top of each base, for portraits. */
@@ -1074,46 +1063,43 @@ void main() {
     mesh.top = top;
   }
 
+  const framesOf = mesh => mesh.clips.reduce((most, c) => Math.max(most, c.first + c.frames), 0);
+
+  /** One entry of the pack. `texel` is where its animation starts in the texture. */
+  function readMesh(name, m, texel) {
+    const lods = [m, ...m.lod || []].filter((l, i) => i === 0 || l.count && l.first !== m.first).map(({ first, count }) => ({ first, count }));
+    return { name, id: m.id ?? -1, lods, base: m.base, verts: m.verts, anim: m.anim, clips: m.anim ? m.anim.clips : [], texel: m.anim ? texel : 0 };
+  }
+
+  /** The animations of all meshes one after the other, as rows of the texture. */
+  function readFrames(bin, meshes, rows) {
+    const frames = new Int16Array(rows * ANIM_WIDTH * 4);
+    for (const mesh of meshes) {
+      if (!mesh.anim) continue;
+      const all = framesOf(mesh) * mesh.verts * 4, at = mesh.anim.offset;
+      frames.set(at % 2 ? new Int16Array(bin.slice(at, at + all * 2)) : new Int16Array(bin, at, all), mesh.texel * 4);
+    }
+    return frames;
+  }
+
   function readPack({ pack, bin }) {
     const vertices = new Uint8Array(bin, pack.vertices.offset, pack.vertices.count * VERTEX);
     const start = pack.vertices.offset;
     const floats = start % 4 ? new Float32Array(vertices.slice().buffer) : new Float32Array(bin, start, vertices.length / 4);
     const bytes = new Int8Array(vertices.buffer, vertices.byteOffset, vertices.length);
     const indices = new Uint32Array(bin.slice(pack.indices.offset, pack.indices.offset + pack.indices.count * 4));
-    const byName = {};
+    const byName = {}, byId = new Array(80).fill(null);
     let texels = 0;
     for (const [name, m] of Object.entries(pack.meshes)) {
-      const lods = [{ first: m.first, count: m.count }];
-      for (const l of m.lod || []) if (l.count && l.first !== m.first) lods.push({ first: l.first, count: l.count });
-      const mesh = { name, id: -1, lods, base: m.base, verts: m.verts, anim: null, clips: [], texel: 0 };
-      if (m.anim) {
-        mesh.anim = m.anim;
-        mesh.clips = m.anim.clips;
-        mesh.texel = texels;
-        texels += m.anim.clips.reduce((most, c) => Math.max(most, c.first + c.frames), 0) * m.verts;
-      }
+      const mesh = byName[name] = readMesh(name, m, texels);
+      texels += framesOf(mesh) * mesh.verts;
       rebase(indices, mesh, m.base);
       mesh.winding = windingOf(mesh, floats, bytes, indices);
       measure(mesh, floats, m.base);
-      byName[name] = mesh;
+      if (mesh.id >= 0) byId[mesh.id] ??= mesh;   // an older name for the same mesh comes later in the pack
     }
     const rows = Math.max(1, Math.ceil(texels / ANIM_WIDTH));
-    const frames = new Int16Array(rows * ANIM_WIDTH * 4);
-    for (const mesh of Object.values(byName)) {
-      if (!mesh.anim) continue;
-      const all = mesh.clips.reduce((most, c) => Math.max(most, c.first + c.frames), 0) * mesh.verts * 4;
-      const at = mesh.anim.offset;
-      const from = at % 2 ? new Int16Array(bin.slice(at, at + all * 2)) : new Int16Array(bin, at, all);
-      frames.set(from, mesh.texel * 4);
-    }
-    const byId = new Array(80).fill(null);
-    for (const [id, name] of Object.entries(NAMES)) {
-      const mesh = byName[name];
-      if (!mesh) continue;
-      mesh.id = +id;
-      byId[id] = mesh;
-    }
-    return { vertices, indices, frames, rows, byName, byId };
+    return { vertices, indices, frames: readFrames(bin, Object.values(byName), rows), rows, byName, byId };
   }
 
   // ---- Noise and the hills around the map ----
@@ -1228,21 +1214,27 @@ void main() {
     return { vertices, indices };
   }
 
-  /** The woods on the hills, as instances in the game's own layout: all of pine_a, then all of pine_b. */
+  /** The tree near (x, z) as an instance in the game's own layout, or null: they grow outside the map, in thickets, off the roads. */
+  function treeAt(x, z, roads) {
+    const dice = row => lattice(Math.round(x * 4), Math.round(z * 4), 65536, row);
+    const r = dice(31), r2 = dice(32);
+    const px = x + (r - 0.5) * 2.4, pz = z + (r2 - 0.5) * 2.4;
+    const out = Math.hypot(Math.max(-px, px - MAP, 0), Math.max(-pz, pz - MAP, 0));
+    if (out < 1.5 || out > 62) return null;
+    const thick = wave(px * 0.055, pz * 0.055, 4096, 33) + smooth(0, 26, out) * 0.5;
+    if (thick < 0.52 + dice(34) * 0.24) return null;
+    if (roads[clamp(Math.round(px), 0, MAP - 1) + clamp(Math.round(pz), 0, MAP - 1) * MAP] > 104) return null;
+    return { kind: r2 < 0.5 ? 0 : 1, place: [px, pz, hill(px, pz, roads) - 0.08, r * 6.28, 0.85 + r2 * 0.75, 0, 0, 0, 0, r] };
+  }
+
+  /** The woods on the hills: all of pine_a, then all of pine_b. */
   function makeWoods(roads) {
     const kinds = [[], []];
     const step = 1.9;
     for (let z = -64; z < MAP + 64; z += step) {
       for (let x = -64; x < MAP + 64; x += step) {
-        const r = lattice(Math.round(x * 4), Math.round(z * 4), 65536, 31);
-        const r2 = lattice(Math.round(x * 4), Math.round(z * 4), 65536, 32);
-        const px = x + (r - 0.5) * 2.4, pz = z + (r2 - 0.5) * 2.4;
-        const out = Math.hypot(Math.max(-px, px - MAP, 0), Math.max(-pz, pz - MAP, 0));
-        if (out < 1.5 || out > 62) continue;
-        const thick = wave(px * 0.055, pz * 0.055, 4096, 33) + smooth(0, 26, out) * 0.5;
-        if (thick < 0.52 + lattice(Math.round(x * 4), Math.round(z * 4), 65536, 34) * 0.24) continue;
-        if (roads[clamp(Math.round(px), 0, MAP - 1) + clamp(Math.round(pz), 0, MAP - 1) * MAP] > 104) continue;
-        kinds[r2 < 0.5 ? 0 : 1].push(px, pz, hill(px, pz, roads) - 0.08, r * 6.28, 0.85 + r2 * 0.75, 0, 0, 0, 0, r);
+        const tree = treeAt(x, z, roads);
+        if (tree) kinds[tree.kind].push(...tree.place);
       }
     }
     return kinds.map(list => new Float32Array(list));
@@ -1604,15 +1596,14 @@ void main() {
       smoothInto(R.roadCells, R.roadTarget);
     }
 
-    /** Render targets for the current size and scale. */
-    function fit() {
-      const w = Math.max(16, Math.round(width * speed.scale)), h = Math.max(16, Math.round(height * speed.scale));
-      if (R.size[0] === w && R.size[1] === h) return;
-      R.size = [w, h];
+    function dropTargets() {
       for (const t of [R.scene, R.depth, ...R.levels.map(l => l.tex)]) if (t) gl.deleteTexture(t);
       for (const f of [R.manyTarget, R.sceneTarget, R.depthTarget, ...R.levels.map(l => l.target)]) if (f) gl.deleteFramebuffer(f);
       for (const b of [R.manyColor, R.manyDepth]) if (b) gl.deleteRenderbuffer(b);
+    }
 
+    /** Where the solid things are drawn, with several samples a pixel. */
+    function makeManyTarget(w, h) {
       const counts = gl.getInternalformatParameter(gl.RENDERBUFFER, R.hdr, gl.SAMPLES) || [];
       const samples = Math.min(4, counts.length ? counts[0] : 0);
       const store = (format, attachment) => {
@@ -1626,22 +1617,33 @@ void main() {
       gl.bindFramebuffer(gl.FRAMEBUFFER, R.manyTarget);
       R.manyColor = store(R.hdr, gl.COLOR_ATTACHMENT0);
       R.manyDepth = store(gl.DEPTH_COMPONENT24, gl.DEPTH_ATTACHMENT);
+    }
 
+    /** Smaller and smaller pictures for the glow around bright things. */
+    function makeLevels(w, h) {
+      R.levels = [];
+      for (let i = 0; i < 6 && Math.min(w, h) > 12; i++) {
+        w = Math.max(1, w >> 1);
+        h = Math.max(1, h >> 1);
+        const tex = flatTexture(UNIT.u_from, R.eightBit ? gl.RGBA8 : gl.R11F_G11F_B10F, w, h, gl.LINEAR, gl.CLAMP_TO_EDGE);
+        R.levels.push({ tex, target: target(tex), w, h });
+      }
+    }
+
+    /** Render targets for the current size and scale. */
+    function fit() {
+      const w = Math.max(16, Math.round(width * speed.scale)), h = Math.max(16, Math.round(height * speed.scale));
+      if (R.size[0] === w && R.size[1] === h) return;
+      R.size = [w, h];
+      dropTargets();
+      makeManyTarget(w, h);
       R.scene = flatTexture(UNIT.u_scene, R.hdr, w, h, gl.LINEAR, gl.CLAMP_TO_EDGE);
       R.sceneTarget = target(R.scene);
       R.depth = flatTexture(UNIT.u_depth, gl.DEPTH_COMPONENT24, w, h, gl.NEAREST, gl.CLAMP_TO_EDGE);
       R.depthTarget = target(R.depth, gl.DEPTH_ATTACHMENT);
       gl.drawBuffers([gl.NONE]);
       gl.readBuffer(gl.NONE);
-
-      R.levels = [];
-      let lw = w, lh = h;
-      for (let i = 0; i < 6 && Math.min(lw, lh) > 12; i++) {
-        lw = Math.max(1, lw >> 1);
-        lh = Math.max(1, lh >> 1);
-        const tex = flatTexture(UNIT.u_from, R.eightBit ? gl.RGBA8 : gl.R11F_G11F_B10F, lw, lh, gl.LINEAR, gl.CLAMP_TO_EDGE);
-        R.levels.push({ tex, target: target(tex), w: lw, h: lh });
-      }
+      makeLevels(w, h);
     }
 
     // ---- Camera, light and the shadow box ----
@@ -1841,37 +1843,47 @@ void main() {
       return count + 1;
     }
 
-    /** One run of instances of one mesh: drop what can't be seen, split the rest by level of detail. */
-    function gather(mesh, from, first, n, pixels) {
+    /** Buildings that aren't there yet, only shown where they'd go. */
+    const isGhost = tint => tint === 3 || tint === 4;
+
+    /** Which version of its mesh something in the picture gets, by its height on the screen. */
+    function levelOf(mesh, x, y, z, size, pixels) {
       const lods = mesh.lods.length;
-      const wild = isHorde(mesh.id);
+      if (lods === 1) return 0;
+      const d = (x - eye[0]) * ahead[0] + (y - eye[1]) * ahead[1] + (z - eye[2]) * ahead[2];
+      const tall = pixels * mesh.top * size / Math.max(d, 1);
+      return tall > 74 ? 0 : tall > 26 || lods === 2 ? 1 : 2;
+    }
+
+    /** Whatever throws a shadow into the picture, as one batch. Wide texels don't show more than the simplest version has. */
+    function addShades(mesh, start) {
+      const last = mesh.lods.length - 1, wide = shadowBox.half * 2 / SHADOW_SIZE > 0.034;
+      if (castCount > start) batches.shades = addBatch('shade', batches.shades, mesh, wide ? last : Math.min(1, last), start, castCount - start);
+    }
+
+    /** Notes in `place` which version every instance of a run gets, counts them in `tally`, and collects those that throw a shadow. */
+    function sortRun(mesh, from, first, n, pixels, wild) {
       tally.fill(0);
-      const shadeFrom = castCount;
-      const far = shadowBox.half * 2 / SHADOW_SIZE > 0.034;
       for (let i = 0; i < n; i++) {
         const s = (first + i) * IN;
         const x = from[s], z = from[s + 1], y = from[s + 2], size = from[s + 4];
         const r = mesh.reach * size;
-        const tint = from[s + 7];
-        const ghost = tint === 3 || tint === 4;
+        const ghost = isGhost(from[s + 7]);
         let to = GONE;
-        if (inView(x, y, z, r)) {
-          if (ghost) to = GHOST;
-          else if (lods === 1) to = 0;
-          else {
-            const d = (x - eye[0]) * ahead[0] + (y - eye[1]) * ahead[1] + (z - eye[2]) * ahead[2];
-            const tall = pixels * mesh.top * size / Math.max(d, 1);
-            to = tall > 74 ? 0 : tall > 26 || lods === 2 ? 1 : 2;
-          }
-        }
+        if (inView(x, y, z, r)) to = ghost ? GHOST : levelOf(mesh, x, y, z, size, pixels);
         place[i] = to;
         tally[to]++;
         if (ghost || !inShadowBox(x, y, z, r)) continue;
         put(cast, castCount * OUT, from, s, mesh, wild);
         castCount++;
       }
-      const shades = castCount - shadeFrom;
-      if (shades) batches.shades = addBatch('shade', batches.shades, mesh, far ? lods - 1 : Math.min(1, lods - 1), shadeFrom, shades);
+    }
+
+    /** One run of instances of one mesh: drop what can't be seen, split the rest by level of detail. */
+    function gather(mesh, from, first, n, pixels) {
+      const wild = isHorde(mesh.id), shades = castCount;
+      sortRun(mesh, from, first, n, pixels, wild);
+      addShades(mesh, shades);
       let at = seenCount;
       for (let k = 0; k < GONE; k++) {
         starts[k] = at;
@@ -1905,8 +1917,7 @@ void main() {
       const lamp = LAMPS[id];
       for (let i = 0; i < n; i++) {
         const s = (first + i) * IN;
-        const tint = f.instances[s + 7];
-        if (tint === 3 || tint === 4) continue;
+        if (isGhost(f.instances[s + 7])) continue;
         const seed = f.instances[s + 9], yaw = f.instances[s + 3];
         let x = f.instances[s] + Math.cos(yaw) * lamp.ahead, y = f.instances[s + 1] + Math.sin(yaw) * lamp.ahead;
         if (lamp.out) {
@@ -1919,31 +1930,36 @@ void main() {
       }
     }
 
-    /** Beams of the floodlights and the fire in the barrels, which the game leaves to us. */
+    /** The beam of a floodlight whose head is `top` high, and what it lights up. `dark` is 0 by day and 1 at night. */
+    function addBeam(x, y, yaw, top, dark) {
+      if (dark <= 0) return;
+      addPool(x, y, yaw, 15, FLOOD, 0);
+      if (!inView(x, 1, y, 10)) return;
+      const lamp = top * 0.86, c = Math.cos(yaw), q = Math.sin(yaw);
+      addExtra(x + c * 0.2, y + q * 0.2, lamp, 5.4, 8.5, yaw, 0.17 * dark, 0.18 * dark, 0.16 * dark, 0, 20);
+      addExtra(x + c * 0.25, y + q * 0.25, lamp, 1.0, 1.0, 0, 1.0 * dark, 1.0 * dark, 0.9 * dark, 0, 0);
+    }
+
+    /** The fire in a barrel, day and night. */
+    function addBarrelFire(x, y, top, dark) {
+      if (dark > 0) addPool(x, y, 0, -4.4, FIRE, 1);
+      if (!inView(x, 1, y, 3)) return;
+      for (let k = 0; k < 4; k++) {
+        const t = fract(clock * 1.25 + k * 0.25 + x * 0.37);
+        const heat = 1 - t;
+        addExtra(x + Math.sin(clock * 5 + k * 2 + x) * 0.05, y, top * 0.9 + t * 0.6, 0.22 + heat * 0.3, 0.3 + heat * 0.35, 0,
+          1.5 * heat, 0.5 * heat * heat, 0.08 * heat, 0, 0);
+      }
+    }
+
+    /** The light the game leaves to us: beams of the floodlights and fire in the barrels. */
     function addLamps(f, id, first, n) {
-      const dark = smooth(0.15, 0.8, f.night);
-      for (let i = 0; i < n; i++) {
-        const s = (first + i) * IN;
-        const x = f.instances[s], y = f.instances[s + 1], yaw = f.instances[s + 3], tint = f.instances[s + 7];
-        if (tint === 3 || tint === 4) continue;
-        if (id === FLOOD_HEAD) {
-          if (dark <= 0) continue;
-          addPool(x, y, yaw, 15, FLOOD, 0);
-          if (!inView(x, 1, y, 10)) continue;
-          const lamp = pack.byId[id].top * 0.86;
-          const c = Math.cos(yaw), q = Math.sin(yaw);
-          addExtra(x + c * 0.2, y + q * 0.2, lamp, 5.4, 8.5, yaw, 0.17 * dark, 0.18 * dark, 0.16 * dark, 0, 20);
-          addExtra(x + c * 0.25, y + q * 0.25, lamp, 1.0, 1.0, 0, 1.0 * dark, 1.0 * dark, 0.9 * dark, 0, 0);
-        } else {
-          if (dark > 0) addPool(x, y, 0, -4.4, FIRE, 1);
-          if (!inView(x, 1, y, 3)) continue;
-          for (let k = 0; k < 4; k++) {
-            const t = fract(clock * 1.25 + k * 0.25 + x * 0.37);
-            const heat = 1 - t;
-            addExtra(x + Math.sin(clock * 5 + k * 2 + x) * 0.05, y, pack.byId[id].top * 0.9 + t * 0.6, 0.22 + heat * 0.3, 0.3 + heat * 0.35, 0,
-              1.5 * heat, 0.5 * heat * heat, 0.08 * heat, 0, 0);
-          }
-        }
+      const dark = smooth(0.15, 0.8, f.night), { top } = pack.byId[id];
+      for (let s = first * IN; s < (first + n) * IN; s += IN) {
+        const x = f.instances[s], y = f.instances[s + 1];
+        if (isGhost(f.instances[s + 7])) continue;
+        if (id === FLOOD_HEAD) addBeam(x, y, f.instances[s + 3], top, dark);
+        else addBarrelFire(x, y, top, dark);
       }
     }
 
@@ -2355,41 +2371,38 @@ void main() {
 
     // ---- Portraits ----
 
-    /**
-     * One mesh in studio light on nothing. Options, all optional: `clip`, `time` (seconds into the clip), `yaw` (0 faces the
-     * viewer), `pitch`, `zoom` (1 fits the mesh), `rise` (moves the view up, in heights of the mesh), `seed`, `alone` (true
-     * leaves off the part that turns).
-     */
-    function portrait(name, size = 256, options = {}) {
-      const mesh = pack.byName[name];
-      if (!mesh || gl.isContextLost()) return '';
-      const body = isPerson(mesh.id) || isHorde(mesh.id);
-      const o = { clip: isPerson(mesh.id) ? 3 : 0, time: 0.3, yaw: body ? 0.45 : 0.7, pitch: body ? 0.12 : 0.5, zoom: 1, rise: 0, seed: 0.42, fit: 'whole', ...options };
+    /** How a mesh stands for its portrait: people with their weapon up, seen from their own height; buildings from above. */
+    function poseOf(mesh, body, options) {
+      const usual = body ? { yaw: 0.45, pitch: 0.12 } : { yaw: 0.7, pitch: 0.5 };
+      const o = { clip: isPerson(mesh.id) ? 3 : 0, time: 0.3, zoom: 1, rise: 0, seed: 0.42, fit: 'whole', ...usual, ...options };
       if (o.frame !== undefined && mesh.clips.length) o.time = o.frame / mesh.clips[o.clip].fps;
-      const parts = [mesh];
-      const top = pack.byName[TOPS[name]];
-      if (top && !o.alone) parts.push(top);
+      return o;
+    }
 
-      const bust = body && o.fit === 'bust';
+    /** What has to fit into the picture: how tall it is, the middle of the view, and how far it reaches from there. */
+    function boundsOf(parts, body, o) {
+      const [mesh] = parts;
+      const highest = Math.max(...parts.map(p => p.top)), widest = Math.max(...parts.map(p => p.flat));
+      if (!body) return { tall: highest, middle: highest * (0.5 + o.rise), reach: Math.hypot(highest * 0.5, widest) * 0.98 / o.zoom };
+      if (o.fit !== 'bust') return { tall: highest, middle: highest * (0.5 + o.rise), reach: highest * 0.62 / o.zoom };
       // Flags and aerials don't count: everybody stands as tall as the guard.
-      const head = isPerson(mesh.id) && pack.byName.guard ? pack.byName.guard.top : mesh.top;
-      const tall = bust ? head : Math.max(...parts.map(p => p.top));
-      const wide = body ? tall * 0.62 : Math.max(...parts.map(p => p.flat));
-      const reach = (body ? bust ? tall * 0.31 : Math.max(tall * 0.56, wide) : Math.hypot(tall * 0.5, wide) * 0.98) / o.zoom;
+      const tall = isPerson(mesh.id) && pack.byName.guard ? pack.byName.guard.top : mesh.top;
+      return { tall, middle: tall * (0.76 + o.rise), reach: tall * 0.31 / o.zoom };
+    }
+
+    /** Fills `portraitData` with the camera and the lamps. The model faces +X; the camera stands in front of it. */
+    function setStudio({ tall, middle, reach }, pitch, size) {
       const lens = 0.42;
       const far = reach / Math.tan(lens / 2);
-      const keep = { eye: eye.slice(), right: right.slice(), up: up.slice(), ahead: ahead.slice() };
-      const cp = Math.cos(o.pitch), sp = Math.sin(o.pitch);
-      // The model faces +X; the camera stands in front of it.
+      const cp = Math.cos(pitch), sp = Math.sin(pitch);
       ahead.set([-cp, -sp, 0]);
       right.set([0, 0, -1]);
       up.set([-sp, cp, 0]);
-      const middle = tall * ((bust ? 0.76 : 0.5) + o.rise);
       for (let i = 0; i < 3; i++) eye[i] = -ahead[i] * far + (i === 1 ? middle : 0);
-      const fit = 1 / Math.tan(lens / 2);
+      const wide = 1 / Math.tan(lens / 2);
       const u = portraitData;
       u.fill(0);
-      writeView(u, fit, fit, Math.max(0.05, far - reach * 4), far + reach * 6);
+      writeView(u, wide, wide, Math.max(0.05, far - reach * 4), far + reach * 6);
       u.set(eye, 32);
       u.set([0, 0, far, 0], 36);
       u.set([0.60, 0.62, 0.50, 0], 40);
@@ -2407,10 +2420,25 @@ void main() {
       const push = 0.35 + reach * reach * 1.5;
       u.set([0.55 * push, 0.80 * push, 1.15 * push, 0], 124);
       u.set([1.30 * push, 0.50 * push, 0.20 * push, 0], 128);
+    }
 
+    /**
+     * One mesh in studio light on nothing. Options, all optional: `clip`, `time` (seconds into the clip) or `frame`, `yaw` (0
+     * faces the viewer), `pitch`, `zoom` (1 fits the mesh), `rise` (moves the view up, in heights of the mesh), `seed`, `fit`
+     * ('bust' for head and shoulders), `alone` (true leaves off the part that turns).
+     */
+    function portrait(name, size = 256, options = {}) {
+      const mesh = pack.byName[name];
+      if (!mesh || gl.isContextLost()) return '';
+      const body = isPerson(mesh.id) || isHorde(mesh.id);
+      const o = poseOf(mesh, body, options);
+      const top = pack.byName[TOPS[name]];
+      const parts = top && !o.alone ? [mesh, top] : [mesh];
+      const camera = [eye, right, up, ahead], keep = camera.map(v => v.slice());
+      setStudio(boundsOf(parts, body, o), o.pitch, size);
       const S = Math.min(size * 2, 2048);
       const image = studio(parts, o, S);
-      eye.set(keep.eye); right.set(keep.right); up.set(keep.up); ahead.set(keep.ahead);
+      camera.forEach((v, i) => v.set(keep[i]));
       return toPng(image, S, size);
     }
 

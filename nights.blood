@@ -13,8 +13,10 @@ const PER_PLAYER: f32 = 0.6
 const FASTER_AFTER: u64 = 10
 const FASTER: f32 = 0.02
 const PACE_MOST: f32 = 1.5
-/// Bosses that have been here before are this much stronger each time round.
-const BOSS_AGAIN: f32 = 0.5
+/// Bosses have as much health as their body says on this night, and this much more of it for every night after.
+/// It doesn't follow the swarm's health, which grows much faster than any town's guns.
+const BOSS_NIGHT: f32 = 5.0
+const BOSS_GROWS: f32 = 0.1
 
 /// What a difficulty changes. All of them next to medium.
 @derive(Copy)
@@ -23,8 +25,9 @@ pub struct Terms {
     pub health: f32
     pub money: f32
     pub score: f32
-    /// A boss comes every so many nights.
-    pub boss_every: u64 = 5
+    /// The first night with a boss, and how many nights later the next one comes.
+    pub first_boss: u64 = 5
+    pub boss_every: u64 = 3
     /// The first night with two sides.
     pub two_sides: u64 = 6
     /// Every night comes from all four sides.
@@ -41,12 +44,14 @@ pub fn terms_of(difficulty: u64) -> Terms {
         0 => Terms { swarm: 0.6, health: 0.8, money: 1.3, score: 0.5, mends: true },
         1 => Terms { swarm: 1.0, health: 1.0, money: 1.0, score: 1.0 },
         2 => Terms { swarm: 1.35, health: 1.15, money: 0.9, score: 1.5, two_sides: 3 },
-        3 => Terms { swarm: 1.7, health: 1.35, money: 0.8, score: 2.5, two_sides: 3, boss_every: 4, early: true },
-        _ => Terms { swarm: 2.2, health: 1.5, money: 0.75, score: 4.0, boss_every: 3, early: true, everywhere: true },
+        3 => Terms { swarm: 1.7, health: 1.35, money: 0.8, score: 2.5, two_sides: 3, first_boss: 4, early: true },
+        _ => Terms { swarm: 2.2, health: 1.5, money: 0.75, score: 4.0, first_boss: 3, boss_every: 2, early: true, everywhere: true },
     }
 }
 
 pub fn Game.terms(g: Game) -> Terms { terms_of(g.difficulty) }
+
+priv fn Terms.sends_boss(t: Terms, number: u64) -> bool { number >= t.first_boss && (number - t.first_boss) % t.boss_every == 0 }
 
 /// When a kind joins, its share of the swarm that night, what each night adds to that, and the most it gets to.
 @derive(Copy)
@@ -78,7 +83,7 @@ pub struct Night {
     pub number: u64
     /// How many come, bosses not counted.
     pub total: u64
-    /// Their health and speed next to their usual ones, and the health of a boss next to that.
+    /// Their health and speed next to their usual ones, and the health of a boss next to its usual one.
     pub health: f32
     pub pace: f32
     pub rank: f32
@@ -118,13 +123,12 @@ pub fn Game.night(g: Game, number: u64) -> Night {
     let total = std.f32.min(force, SWARM_MOST).round().to_u64()
     let (crowd, news) = night_crowd(number, total, terms.early)
     let side = night_side(g.foes.fate, number)
-    let bosses = night_bosses(number, terms.boss_every)
-    let again = if number < terms.boss_every { 0 } else { (number / terms.boss_every - 1) / BOSSES.len() }
     Night {
-        number, total, side, bosses, crowd, news,
+        number, total, side, crowd, news,
         health: terms.health * std.f32.max(1.0, force / SWARM_MOST),
         pace: std.f32.min(1.0 + FASTER * (std.num.max(number, FASTER_AFTER) - FASTER_AFTER).to_f32(), PACE_MOST),
-        rank: players * (1.0 + BOSS_AGAIN * again.to_f32()),
+        rank: players * terms.health * (1.0 + BOSS_GROWS * (number.to_f32() - BOSS_NIGHT)),
+        bosses: night_bosses(number, terms),
         from: night_from(g.foes.fate, number, side, terms),
     }
 }
@@ -156,9 +160,9 @@ priv fn night_crowd(number: u64, total: u64, early: bool) -> ([u64; 16], u64) {
 }
 
 /// The boss of the night, if there is one. Once all have been here twice, they bring the next one along.
-priv fn night_bosses(number: u64, every: u64) -> Vec<Breed> {
-    if number == 0 || number % every != 0 { return [] }
-    let k = number / every - 1
+priv fn night_bosses(number: u64, terms: Terms) -> Vec<Breed> {
+    if !terms.sends_boss(number) { return [] }
+    let k = (number - terms.first_boss) / terms.boss_every
     if k < BOSSES.len() * 2 { return [BOSSES[k % BOSSES.len()]] }
     [BOSSES[k % BOSSES.len()], BOSSES[(k + 1) % BOSSES.len()]]
 }
@@ -174,7 +178,7 @@ priv fn night_from(fate: u64, number: u64, side: Side, terms: Terms) -> u64 {
     let main = 1u64 << side.index()
     // Some other side: the second one to come from, or the only one that stays quiet.
     let other = 1u64 << (side.index() + 1 + night_dice(fate, number + 1000) % 3) % 4
-    if terms.everywhere || number >= 10 && number % terms.boss_every == 0 { return 15 }
+    if terms.everywhere || number >= 10 && terms.sends_boss(number) { return 15 }
     if number >= 12 { return 15 - other }
     if number >= terms.two_sides { return main | other }
     main

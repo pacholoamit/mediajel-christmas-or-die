@@ -6,7 +6,7 @@ window.MJ = window.MJ || {};
   /** Nights held, over all games together, until each of them joins. In the order of the rules' numbers. */
   MJ.UNLOCKS = {
     places: [0, 5, 12],
-    heroes: [0, 0, 4, 18, 14, 7, 0, 10, 30, 22, 26],
+    heroes: [0, 0, 0, 14, 10, 4, 0, 0, 26, 18, 22],
     mates: [0, 0, 0, 1, 2, 3, 5, 6, 8, 9, 11, 12, 13, 15, 16, 17, 19, 20, 21, 23, 24],
     /** After the heroes come the legends. They ask for so many nights in one game. */
     legends: [5, 8, 12, 16],
@@ -14,7 +14,7 @@ window.MJ = window.MJ || {};
   /** What a night counts on easy, and on everything harder. */
   const EASY_NIGHT = 1, FULL_NIGHT = 2;
   const KEEP = 'christmas-or-die-career', NEVER = Infinity;
-  const NEW = { nights: 0, best: 0, combos: [], seen: { heroes: [0, 1, 6], mates: [0, 1, 2], places: 1 }, team: null };
+  const NEW = { nights: 0, best: 0, combos: [], seen: { heroes: [0, 1, 2, 6, 7], mates: [0, 1, 2], places: 1 }, team: null };
 
   MJ.createCareer = () => {
     const { places, heroes, mates, legends } = MJ.UNLOCKS;

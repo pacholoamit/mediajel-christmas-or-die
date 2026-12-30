@@ -6,6 +6,7 @@ import * as gun from './models/guns.mjs'
 import * as gear from './models/gear.mjs'
 import { look } from './looks.mjs'
 import { DYE, wrapped } from './models/winter.mjs'
+import { MEN, grow, marked } from './lib/rot.mjs'
 
 const SCALE = 0.505
 const HANDS = /Wrist|Index|Middle|Ring|Pinky|Thumb/
@@ -65,8 +66,12 @@ const ONE_HAND = [
   { clip: 'Death', frames: 9, seconds: 0.95, once: true },
 ]
 
-const MEN = (n) => `quaternius-men/${n}.glb`
-const parts = (file, which) => [file, (p) => (which.test(p.name) ? dress(p) : null)]
+/** Parts of a body by name, dressed. `change` turns one region into another, or into nothing. */
+export const dressed = (file, which, change = {}) => [file, (p) => {
+  const region = which.test(p.name) ? dress(p) : null
+  return region in change ? change[region] : region
+}]
+const parts = dressed
 const SUIT = MEN('business')
 const WORKER = MEN('worker')
 const SWAT = MEN('swat')
@@ -161,16 +166,21 @@ const swell = (d, coat) => (bone, regions) => {
   return HANDS.test(bone) ? 0.004 : d
 }
 
-function build(downloads, name, hero) {
+function body(downloads, hero) {
   const actor = new Actor({ scale: SCALE })
   for (const [file, pick] of hero.parts) actor.take(join(downloads, file), pick)
-  actor.puff(swell(hero.puff, hero.skirt)).thin(hero.faces ?? 520, { dear })
+  hero.shape?.(actor)
+  return actor.puff(swell(hero.puff, hero.skirt)).thin(hero.faces ?? 520, { dear })
+}
+
+export function buildPerson(downloads, name, hero) {
+  const actor = body(downloads, hero)
   if (hero.skirt) actor.skirt(hero.skirt)
   for (const [bone, draw, options] of [...(hero.head ?? look(name)), ...hero.gear]) actor.wear(bone, draw, options)
   if (hero.gun) actor.hold(hero.gun)
   if (hero.hand) armBothHands(actor, hero.hand)
-  actor.finish({ paint: paint(hero.ink) })
-  return actor.bake(hero.gun ? TWO_HANDS : ONE_HAND)
+  actor.finish({ paint: marked(paint(hero.ink), hero.mark) })
+  return grow(actor.bake(hero.gun ? TWO_HANDS : ONE_HAND), hero.scale ?? 1)
 }
 
 /** A gun in the right hand, something else in the left, put there while the figure stands and aims. */
@@ -183,4 +193,4 @@ function armBothHands(actor, [right, left]) {
 }
 
 /** All people as [name, mesh]. */
-export const people = (downloads) => Object.entries(HEROES).map(([name, hero]) => [name, build(downloads, name, hero)])
+export const people = (downloads) => Object.entries(HEROES).map(([name, hero]) => [name, buildPerson(downloads, name, hero)])

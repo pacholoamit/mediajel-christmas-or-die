@@ -114,10 +114,11 @@ window.MJ = window.MJ || {};
       catalogue: () => rows(TEXT.CATALOGUE, 0).map(([name, cost, crew, power, beds, size, does]) => ({ name, does, cost: +cost, crew: +crew, power: +power, beds: +beds, size: +size })),
       orders: () => rows(TEXT.ORDERS, 0).map(([name, does, cost]) => ({ name, does, cost: cost ? +cost : 0 })),
       refusal: (i) => text(TEXT.REFUSAL, i),
-      heroes: () => every(TEXT.HERO, ([name, role, about, ability, does, always, legend, weapon, hits, last]) =>
-        ({ name, call: legend === '1' ? name : firstName(name), role, about, ability, does, always, legend: legend === '1', weapon, hits, last })),
-      /** The contractors. `aims` when their skill needs a spot on the ground. */
-      contractors: () => every(TEXT.MATE, ([name, role, buff, skill, does, aims, call]) => ({ name, call: call || firstName(name), role, buff, skill, does, aims: aims === '1' })),
+      /** The heroes. `aims` when their ability needs a spot on the ground. */
+      heroes: () => every(TEXT.HERO, ([name, role, about, ability, does, always, legend, weapon, hits, last, aims]) =>
+        ({ name, call: legend === '1' ? name : firstName(name), role, about, ability, does, always, legend: legend === '1', weapon, hits, last, aims: aims === '1' })),
+      /** The contractors, and what they go by. */
+      contractors: () => every(TEXT.MATE, ([name, role, buff, skill, does, aims, call]) => ({ name, call, role, buff, skill, does, aims: aims === '1' })),
       combos: () => every(TEXT.COMBO, ([name, who, mates, adds, hint]) => ({ name, who: +who, mates: mates.split(',').map(Number), adds, hint })),
       breed(i) { const [name, does, helps] = text(TEXT.BREED, i).split('\t'); return { name, does, helps }; },
       /** `taken` can go beyond `most`, in small ranks. */

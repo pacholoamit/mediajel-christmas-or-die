@@ -4,15 +4,16 @@ window.MJ = window.MJ || {};
   'use strict';
 
   const { icon } = MJ;
-  const PLACES = 3, SKILL_KEYS = ['E', 'R', 'F'];
+  /** Letters in a name from which on it needs the narrower typeface. */
+  const PLACES = 3, SKILL_KEYS = ['E', 'R', 'F'], LONG = 9;
 
   /** Name, and what's different, as in nights.blood. */
   MJ.DIFFICULTIES = [
     ['Easy', '40% fewer zombies, more money, and HQ is whole again every morning. Half the score.'],
     ['Medium', 'The whole swarm. From here on, every night counts double for new people.'],
     ['Hard', 'A third more zombies, tougher ones, and two sides from night 3. Score times 1.5.'],
-    ['Nightmare', '70% more zombies, special ones early, and a boss every 4 nights. Score times 2.5.'],
-    ['All hands', 'Twice the swarm from every side, every night, and a boss every 3 nights. Score times 4.'],
+    ['Nightmare', '70% more zombies, special ones early, and a boss every 3 nights. Score times 2.5.'],
+    ['All hands', 'Twice the swarm from every side, every night, and a boss every 2 nights. Score times 4.'],
   ];
 
   const nights = (n) => `${n} ${n === 1 ? 'night' : 'nights'}`;
@@ -29,7 +30,6 @@ window.MJ = window.MJ || {};
     let looking = { kind: 'hero', i: who ?? 0 };
 
     const face = (kind, i) => {
-      if (!free[kind](i)) return `<span class="photo nobody">${icon('person')}</span>`;
       const src = kind === 'hero' ? app.photo(i) : app.matePhoto(i);
       return src ? `<span class="photo"><img alt="" src="${src}" draggable="false"></span>` : `<span class="photo plate-of" aria-hidden="true">${safe(initials((kind === 'hero' ? heroes : mates)[i].name))}</span>`;
     };
@@ -38,7 +38,7 @@ window.MJ = window.MJ || {};
     const pass = (h, i) => `<li><button type="button" class="pass${free.hero(i) ? '' : ' locked'}" data-kind="hero" data-i="${i}" aria-pressed="false"><span class="slit"></span>
       ${fresh.heroes.includes(i) ? '<em class="new">New</em>' : ''}${face('hero', i)}<b class="name">${safe(h.call)}</b>${free.hero(i) ? '' : `<span class="lacks">${icon('lock')}${nights(career.lacking.hero(i))}</span>`}</button></li>`;
     const tag = (m, i) => `<li><button type="button" class="mate${free.mate(i) ? '' : ' locked'}" data-kind="mate" data-i="${i}" aria-pressed="false">
-      ${face('mate', i)}<b title="${safe(m.name)}">${safe(m.call)}</b>${free.mate(i) ? `<span>${safe(m.skill)}</span>` : `<span class="lacks">${icon('lock')}${wait('mate', i)}</span>`}${fresh.mates.includes(i) ? '<em class="new">New</em>' : ''}</button></li>`;
+      ${face('mate', i)}<b title="${safe(m.name)}"${m.call.length > LONG ? ' class="long"' : ''}>${safe(m.call)}</b>${free.mate(i) ? `<span>${safe(m.skill)}</span>` : `<span class="lacks">${icon('lock')}${wait('mate', i)}</span>`}${fresh.mates.includes(i) ? '<em class="dot" role="img" aria-label="New" title="New"></em>' : ''}</button></li>`;
 
     const s = show(el(`<section class="board">
       <header class="top"><h2>Who holds HQ?</h2><p>${career.nights ? `Nights that count: <b>${career.nights}</b>. Longest game: <b>${career.best}</b>.` : 'Every night you hold brings new people.'}</p></header>

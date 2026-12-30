@@ -301,11 +301,11 @@ pub fn Hero.bio(h: Hero) -> Bio {
 }
 
 /// For the page: name, title, about, ability, what it does, what always helps, 1 for a legend, then the weapon, what it
-/// does, and what comes with its last rank.
+/// does, what comes with its last rank, and 1 if the ability needs a spot on the ground.
 pub fn hero_line(h: Hero) -> str {
     let b = h.bio()
     let (weapon, hits, last) = h.weapon_words()
-    "${b.name}$TAB${b.role}$TAB${b.about}$TAB${b.ability}$TAB${b.does}$TAB${b.always}$TAB${if h.is_legend() { "1" } else { "0" }}$TAB$weapon$TAB$hits$TAB$last"
+    "${b.name}$TAB${b.role}$TAB${b.about}$TAB${b.ability}$TAB${b.does}$TAB${b.always}$TAB${if h.is_legend() { "1" } else { "0" }}$TAB$weapon$TAB$hits$TAB$last$TAB${if h.aims() { "1" } else { "0" }}"
 }
 
 /// Strikes and the guard, one a line: name, what it does, and what it costs.

@@ -5,7 +5,7 @@ window.MJ = window.MJ || {};
 
   const { icon } = MJ;
   /** Seconds from dawn to dusk and to the next dawn, as in world.blood. */
-  const DUSK = 75, DAY = 120, MIDDLE = 64, WALL = 5;
+  const DUSK = 75, DAY = 120, DAYBREAK = 112, MIDDLE = 64, WALL = 5;
   const BUILD_KEYS = '1234567890-';
   const SIDES = ['the north', 'the east', 'the south', 'the west'], ALL_SIDES = 15;
   const EIGHTHS = ['east', 'south-east', 'south', 'south-west', 'west', 'north-west', 'north', 'north-east'];
@@ -212,11 +212,20 @@ window.MJ = window.MJ || {};
     const paperInk = paper.getContext('2d'), dots = paperInk.createImageData(128, 128), dots32 = new Uint32Array(dots.data.buffer);
     const inks = Uint32Array.from(MAP_INK, ([r, g, b]) => (255 << 24) | (b << 16) | (g << 8) | r);
 
-    function drawMap({ s, map, corners, time, nights }) {
+    function drawMap(state) {
       const box = els.map.clientWidth, size = Math.round(box * Math.min(devicePixelRatio || 1, 2));
       if (!size) return;
       if (els.map.width !== size) els.map.width = els.map.height = size;
-      const ink = els.map.getContext('2d'), k = size / 128, night = s.time >= DUSK;
+      const ink = els.map.getContext('2d');
+      drawGround(ink, state, size);
+      drawDead(ink, state, size / 128);
+      drawSides(ink, state, size);
+      drawView(ink, state, size);
+      if (state.s.sinceHit < 5) drawHit(ink, state, size);
+    }
+
+    /** The ground with everything on it, darker by night. */
+    function drawGround(ink, { s, map }, size) {
       for (let i = 0; i < map.length; i++) dots32[i] = inks[map[i]] ?? inks[0];
       paperInk.putImageData(dots, 0, 0);
       ink.imageSmoothingEnabled = false;
@@ -225,24 +234,40 @@ window.MJ = window.MJ || {};
       ink.globalCompositeOperation = 'multiply';
       ink.fillRect(0, 0, size, size);
       ink.globalCompositeOperation = 'source-over';
-      // Red again on top of the night, so that the dead never fade into the dark.
+    }
+
+    /** Red again on top of the night, so that the dead never fade into the dark. */
+    function drawDead(ink, { s, map }, k) {
+      if (s.night <= 0.2) return;
       ink.fillStyle = '#ff4a34';
-      if (s.night > 0.2) for (let i = 0; i < map.length; i++) if (map[i] === 9) ink.fillRect((i & 127) * k, (i >> 7) * k, k, k);
-      for (let edge = 0; edge < 4; edge++) if (nights[0]?.sides >> edge & 1) drawSide(ink, edge, size, night || app.calm ? 1 : 0.55 + 0.45 * Math.sin(time * 3));
+      for (let i = 0; i < map.length; i++) if (map[i] === 9) ink.fillRect((i & 127) * k, (i >> 7) * k, k, k);
+    }
+
+    /** The edges that tonight's swarm comes from. They pulse until dusk. */
+    function drawSides(ink, { s, time, nights }, size) {
+      const sides = nights[0]?.sides, strength = s.time >= DUSK || app.calm ? 1 : 0.55 + 0.45 * Math.sin(time * 3);
+      for (let edge = 0; edge < 4; edge++) if (sides >> edge & 1) drawSide(ink, edge, size, strength);
+    }
+
+    /** The outline of what the screen shows. */
+    function drawView(ink, { corners }, size) {
+      const k = size / 128;
       ink.lineWidth = Math.max(1.5, size / 130);
       ink.strokeStyle = '#fff';
       ink.beginPath();
       corners.forEach(([x, y], i) => ink[i ? 'lineTo' : 'moveTo'](x * k, y * k));
       ink.closePath();
       ink.stroke();
-      if (s.sinceHit < 5) {
-        const t = app.calm ? 0.5 : (time * 1.4) % 1;
-        ink.strokeStyle = `rgba(255, 74, 52, ${1 - t})`;
-        ink.lineWidth = size / 60;
-        ink.beginPath();
-        ink.arc(s.hitX * k, s.hitY * k, size * (0.03 + t * 0.09), 0, 7);
-        ink.stroke();
-      }
+    }
+
+    /** A ring around the last building that was hit. */
+    function drawHit(ink, { s, time }, size) {
+      const t = app.calm ? 0.5 : (time * 1.4) % 1, k = size / 128;
+      ink.strokeStyle = `rgba(255, 74, 52, ${1 - t})`;
+      ink.lineWidth = size / 60;
+      ink.beginPath();
+      ink.arc(s.hitX * k, s.hitY * k, size * (0.03 + t * 0.09), 0, 7);
+      ink.stroke();
     }
 
     /** Teeth along one edge that tonight's swarm comes from. */
@@ -272,12 +297,14 @@ window.MJ = window.MJ || {};
     const arrows = (bits) => (bits === ALL_SIDES ? '<i class="around"></i>' : [0, 1, 2, 3].filter((i) => bits >> i & 1).map((i) => `<i style="rotate:${i * 90}deg">${icon('arrow')}</i>`).join(''));
     const bossNames = (night) => night.bosses.map((b) => app.breed(b).name).join(' and ');
 
+    /** Day only breaks once hardly any of them are left, and no boss. */
+    const nightLine = (s) => (s.time >= DAYBREAK ? 'Day is breaking' : s.untilDay > 0 ? `${s.untilDay.toLocaleString('en-US')} more until dawn` : 'Dawn after the boss');
     let levelIs = 0, litUntil = 0;
     function sign({ s, time, nights: [now, ...ahead] }) {
       const night = s.time >= DUSK, left = n(s.left).toLocaleString('en-US');
       text(els.count, `Day ${now.day}`);
       text(els.date, `${now.date} December`);
-      text(els.light, !night ? `Dusk in ${clock(DUSK - s.time)}` : s.time < DAY ? `Dawn in ${clock(DAY - s.time)}` : 'No dawn before they’re down');
+      text(els.light, night ? nightLine(s) : `Dusk in ${clock(DUSK - s.time)}`);
       style(els.now, 'left', `${(Math.min(1, s.time / DAY) * 100).toFixed(1)}%`);
       put(els.ahead, 'day', now.day, () => els.doors.forEach((door, i) => {
         const { day, bosses: led, news } = ahead[i];
@@ -312,7 +339,10 @@ window.MJ = window.MJ || {};
     }
 
     /** One bar for each boss that's here, with its ice on top. */
+    let bossHere = false;
     function bosses({ bosses: here }) {
+      // Enough happens at the top of the screen then: cards about others wait until the boss is down.
+      if (here.length > 0 !== bossHere) { bossHere = !bossHere; flag(root, 'boss-here', bossHere); nextPoster(); }
       put(els.bosses, 'who', here.map((b) => b.breed).join(), () => {
         els.bosses.innerHTML = here.map((b) => `<li>${icon('skull')}<b>${app.breed(b.breed).name}</b><span class="track" role="progressbar" aria-label="Health" aria-valuemin="0" aria-valuemax="100"><i class="life"></i><i class="ice"></i></span></li>`).join('');
       });
@@ -328,7 +358,7 @@ window.MJ = window.MJ || {};
     let posterTimer = 0;
     function nextPoster() {
       clearTimeout(posterTimer);
-      const about = posters[0], box = els.poster;
+      const about = bossHere ? null : posters[0], box = els.poster;
       box.hidden = !about;
       if (!about) return;
       const picture = box.querySelector('.picture');
@@ -354,6 +384,9 @@ window.MJ = window.MJ || {};
       return span > 2 ? n((s.ammo - ammoSeen[0][1]) / span * 60) : 0;
     }
 
+    /** How a gauge looks: out below the first line, low below the second. */
+    const howLow = (value, out, low) => (value < out ? 'out' : value < low ? 'low' : '');
+
     function gauge(id, value, more, state) {
       const g = gauges[id];
       text(g.value, value);
@@ -362,14 +395,24 @@ window.MJ = window.MJ || {};
       flag(g.el, 'out', state === 'out');
     }
 
+    /** People and power: what is still free, and how slowly the town runs when there isn't enough. */
+    function spare(id, free, has, s) {
+      const short = free < 0, slow = short && s.output < 0.995 ? `, runs at ${n(s.output * 100)}%` : '';
+      gauge(id, short ? `${-free} short` : `${free} free`, has + slow, howLow(free, 0, 2));
+    }
+
+    function ammo(s) {
+      const rate = ammoRate(s);
+      if (s.ammo < 1) gauge('ammo', 'No ammo', 'guns fire at half speed', 'out');
+      else gauge('ammo', `${n(s.ammo)}`, `of ${n(s.ammoStore)}, ${rate < 0 ? '−' : '+'}${Math.abs(rate)} a min`, howLow(s.ammo, 1, s.ammoStore * 0.15));
+    }
+
     function stock({ s }) {
-      const people = n(s.beds - s.crew), power = n(s.supply - s.draw), rate = ammoRate(s), slow = s.output < 0.995 ? `, runs at ${n(s.output * 100)}%` : '';
       gauge('cash', money(s.cash), `+${n(s.income)} a minute`, s.cash < 5 ? 'low' : '');
-      gauge('people', people < 0 ? `${-people} short` : `${people} free`, `${n(s.beds)} beds${people < 0 ? slow : ''}`, people < 0 ? 'out' : people < 2 ? 'low' : '');
-      gauge('power', power < 0 ? `${-power} short` : `${power} free`, `of ${n(s.supply)}${power < 0 ? slow : ''}`, power < 0 ? 'out' : power < 2 ? 'low' : '');
-      const dry = s.ammo < 1;
-      gauge('ammo', dry ? 'No ammo' : `${n(s.ammo)}`, dry ? 'guns fire at half speed' : `of ${n(s.ammoStore)}, ${rate < 0 ? '−' : '+'}${Math.abs(rate)} a min`, dry ? 'out' : s.ammo < s.ammoStore * 0.15 ? 'low' : '');
-      gauge('hq', `${Math.max(s.hq > 0 ? 1 : 0, n(s.hq * 100))}%`, 'HQ', s.hq < 0.35 ? 'out' : s.hq < 0.7 ? 'low' : '');
+      spare('people', n(s.beds - s.crew), `${n(s.beds)} beds`, s);
+      spare('power', n(s.supply - s.draw), `of ${n(s.supply)}`, s);
+      ammo(s);
+      gauge('hq', `${Math.max(s.hq > 0 ? 1 : 0, n(s.hq * 100))}%`, 'HQ', howLow(s.hq, 0.35, 0.7));
     }
 
     /** Small signs: what it takes under the price, red when there isn't enough, and what it gives on the picture. */
@@ -464,6 +507,7 @@ window.MJ = window.MJ || {};
 
     function alarm({ s, project }) {
       const on = s.sinceHit < 4 && s.screen === MJ.SCREEN.PLAYING;
+      if (on && els.alarm.hidden) app.play('warn');
       shown(els.alarm, on);
       if (!on) { shown(els.edge, false); return; }
       const dx = s.hitX - MIDDLE, dy = s.hitY - MIDDLE;
@@ -521,26 +565,39 @@ window.MJ = window.MJ || {};
       const hq = last.s.inspected === 0;
       return hq ? [about] : [about, press('Sell for half', () => app.sellInspected())];
     }
-    function modePlate({ mode, touch, aimed, catalogue, orders, hero }, lack) {
-      const { AIM } = MJ, stop = touch ? '' : ' Right click to stop.';
-      const what = {
-        [AIM.BUILD]: () => {
-          const plan = catalogue[mode.which];
-          return mode.which === WALL ? `${plan.name}, ${money(plan.cost)} each. ${touch ? 'Tap where the line starts, then where it ends.' : 'Drag to draw a line.'}` : `${plan.name}, ${money(plan.cost)}. ${touch ? 'Tap a spot.' : 'Click to build.'}`;
-        },
-        [AIM.STRIKE]: () => `${orders[mode.which].name}. ${touch ? 'Tap' : 'Click'} where it should land.`,
-        [AIM.ABILITY]: () => `${app.heroes[hero.who].ability}. ${touch ? 'Tap' : 'Click'} where it should land.`,
-        [AIM.SKILL]: () => `${app.mates[mode.which].skill}. ${touch ? 'Tap' : 'Click'} where it should land.`,
-        [AIM.SELL]: () => `Sell. ${touch ? 'Tap' : 'Click'} a building to get half its price back.`,
+    /** What a click or a tap does while something is in hand. */
+    function asks(state) {
+      const { mode, touch, orders, hero } = state, { AIM } = MJ, tap = touch ? 'Tap' : 'Click';
+      return {
+        [AIM.BUILD]: () => asksToBuild(state),
+        [AIM.STRIKE]: () => `${orders[mode.which].name}. ${tap} where it should land.`,
+        [AIM.ABILITY]: () => `${app.heroes[hero.who].ability}. ${tap} where it should land.`,
+        [AIM.SKILL]: () => `${app.mates[mode.which].skill}. ${tap} where it should land.`,
+        [AIM.SELL]: () => `Sell. ${tap} a building to get half its price back.`,
       }[mode.aim]();
-      const help = HELPS[lack], helper = help && help !== mode.which && catalogue[help];
+    }
+    function asksToBuild({ mode, touch, catalogue }) {
+      const plan = catalogue[mode.which], price = `${plan.name}, ${money(plan.cost)}`;
+      if (mode.which === WALL) return `${price} each. ${touch ? 'Tap where the line starts, then where it ends.' : 'Drag to draw a line.'}`;
+      return `${price}. ${touch ? 'Tap a spot.' : 'Click to build.'}`;
+    }
+
+    const cancel = () => press('Cancel', () => app.second());
+    function modePlate(state, lack) {
+      const { mode, touch, aimed } = state, { AIM } = MJ;
+      if (lack && !(touch && aimed)) return shortPlate(state, lack);
+      if (!touch) return [say(`${asks(state)} Right click to stop.`)];
+      const does = { [AIM.SELL]: 'Sell this', [AIM.BUILD]: 'Build here' }[mode.aim] ?? 'Fire here';
+      return [say(asks(state)), press(does, () => app.confirm(), aimed ? 'go' : 'go waiting'), cancel()];
+    }
+
+    /** What is missing for the building in hand, and the building that brings it. */
+    function shortPlate({ mode, touch, catalogue }, lack) {
+      const help = HELPS[lack], helper = help !== mode.which && catalogue[help];
       const short = { people: 'Not enough people.', power: 'Not enough power.', cash: 'Not enough money yet.' }[lack];
-      if (short && !(touch && aimed)) {
-        const fix = helper ? [press(`${helper.name} instead, ${money(helper.cost)}`, () => app.build(help))] : [];
-        return [Object.assign(say(`${catalogue[mode.which].name}: ${short}`), { className: 'short' }), ...fix, ...(touch ? [press('Cancel', () => app.second())] : [])];
-      }
-      const buttons = touch ? [press(mode.aim === AIM.SELL ? 'Sell this' : mode.aim === AIM.BUILD ? 'Build here' : 'Fire here', () => app.confirm(), aimed ? 'go' : 'go waiting'), press('Cancel', () => app.second())] : [];
-      return [say(what + stop), ...buttons];
+      const words = Object.assign(say(`${catalogue[mode.which].name}: ${short}`), { className: 'short' });
+      const fix = helper ? [press(`${helper.name} instead, ${money(helper.cost)}`, () => app.build(help))] : [];
+      return [words, ...fix, ...(touch ? [cancel()] : [])];
     }
 
     // ---- What the page calls ----

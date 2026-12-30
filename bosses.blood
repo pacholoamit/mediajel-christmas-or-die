@@ -128,6 +128,11 @@ pub fn Game.boss_trick(mut g: Game, i: u64) -> bool {
     }
 }
 
+/// The sound of a boss's trick, from where the boss is.
+priv fn Game.trick_heard(mut g: Game, z: Zombie) {
+    for k in 0..BOSSES.len() { if BOSSES[k] == z.breed { g.call(HEARD_BOSS + k, z.x, z.y) } }
+}
+
 // ---- The Butcher ----
 
 /// From him to the nearest gun nest, if there's no rock or tree on the way there. Otherwise he takes the common way.
@@ -165,6 +170,7 @@ priv fn Game.hook(mut g: Game, i: u64) -> bool {
     // He lets go once his health is down to this.
     g.zombies[i].to_y = z.hp - z.full * DRAG_NERVE
     g.bite_person(p, HOOK_HURTS)
+    g.trick_heard(z)
     true
 }
 
@@ -180,7 +186,7 @@ priv fn Game.haul(mut g: Game, i: u64) {
     }
     let p = held[0]
     let (x, y) = if g.hunt.turn.is_empty() { field_unit(HQ_MID - z.x, HQ_MID - z.y) } else { g.hunt.way(z.x, z.y) }
-    let pace = g.pace_of(z) * 1.3
+    let pace = g.pace_of(z) / stride_of(z) * 1.3
     g.zombies[i].mood = .Walking
     g.shift(i, -x * pace, -y * pace, z.breed.body().radius)
     g.zombies[i].heading = std.f32.atan2(-y, -x)
@@ -223,6 +229,7 @@ priv fn Game.leap(mut g: Game, i: u64) -> bool {
     g.zombies[i].to_x = x
     g.zombies[i].to_y = y
     g.zombies[i].heading = std.f32.atan2(y - z.y, x - z.x)
+    g.trick_heard(z)
     true
 }
 
@@ -287,7 +294,10 @@ pub fn Game.step_team(mut g: Game) {
     if g.foes.here >> Breed.index(.Reindeer) & 1 == 0 { return }
     if g.foes.team.wait > 0.0 {
         g.foes.team.wait -= STEP
-        if g.foes.team.wait <= 0.0 { cue_once(mut g, .Charge) }
+        if g.foes.team.wait <= 0.0 {
+            cue_once(mut g, .Charge)
+            g.call(HEARD_BOSS + 2, g.foes.team.x, g.foes.team.y)
+        }
         return
     }
     let t = g.foes.team
@@ -370,6 +380,7 @@ priv fn Game.frost_guns(mut g: Game, i: u64) -> bool {
     for b in guns { g.buildings[b].frost = GUN_FROST }
     g.effects.push(Effect { kind: .Freeze, x: z.x, y: z.y, size: COLOSSUS_REACH, life: 0.8 })
     cue_once(mut g, .Frost)
+    g.trick_heard(z)
     false
 }
 
@@ -397,6 +408,7 @@ priv fn Game.sing(mut g: Game, i: u64) -> bool {
     }
     g.effects.push(Effect { kind: .Pulse, x: z.x, y: z.y, size: 9.0, life: 0.9 })
     cue_once(mut g, .Shriek)
+    g.trick_heard(z)
     false
 }
 

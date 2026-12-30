@@ -283,7 +283,8 @@ test "a big swarm gets to town in waves, and all of it before the longest night 
 }
 
 test "those who find the valley full wait at its edge, and still come the day after" {
-    let g = at_dawn_of(13)
+    // A night without a boss.
+    let g = at_dawn_of(12)
     let _ = g.raise(.Generator, 70, 60)
     while g.zombies.len() < 5900 { g.add_zombie(.Shambler, 20.0, 20.0, .Asleep) }
     g.time = DAY_LEN - STEP * 2.5
@@ -293,7 +294,7 @@ test "those who find the valley full wait at its edge, and still come the day af
     assert waiting == 5500 - 100
     g.zombies.truncate(100)
     g.advance(STEP * 2.0)
-    assert g.day == 14 && g.arrivals.len() == g.tonight
+    assert g.day == 13 && g.arrivals.len() == g.tonight
     assert g.zombies.len() >= waiting
 }
 
@@ -325,15 +326,15 @@ test "on easy HQ is whole again in the morning, otherwise it isn't" {
     }
 }
 
-test "tonight's zombies have tonight's health, and a boss more on top" {
+test "tonight's zombies have tonight's health, and a boss has its own" {
     let g = at_dawn_of(29)
     let night = g.night(30)
     g.add_zombie(.Shambler, 20.0, 20.0, .Walking)
     g.add_zombie(.Butcher, 30.0, 20.0, .Walking)
     assert g.zombies[0].hp == Breed.body(.Shambler).health * night.health && g.zombies[0].full == g.zombies[0].hp
-    // Three players, and the second time round.
-    assert (night.rank - 1.5 * 2.2).abs() < 0.001
-    assert g.zombies[1].hp == Breed.body(.Butcher).health * night.health * night.rank
+    // Three players, and a tenth more for each night after the fifth.
+    assert (night.rank - 2.2 * 3.5).abs() < 0.001
+    assert g.zombies[1].hp == Breed.body(.Butcher).health * night.rank
 }
 
 test "a gift that comes again has less effect each time" {
@@ -381,4 +382,23 @@ test "the title scene never loses its headquarters and never runs dry" {
     assert g.zombies.len() > 300
     assert g.ammo > 100.0
     assert g.news.is_empty()
+}
+
+test "on the title krampus drops by, one at a time, and whoever is knocked out stands up again" {
+    let g = Game.new(3)
+    g.show_off()
+    let visits: u64 = 0
+    let was_here = false
+    let stood_up = false
+    let scenery = g.crates.len()
+    for _ in 0..180 {
+        g.units[0].out = true
+        live(mut g, 1.0)
+        stood_up = stood_up || !g.units[0].out
+        let here = count_kind(g, .Krampus)
+        assert here <= 1 && g.arrivals.len() <= 8 && g.crates.len() <= scenery + 1
+        if here == 1 && !was_here { visits += 1 }
+        was_here = here == 1
+    }
+    assert visits > 0 && stood_up
 }

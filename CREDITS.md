@@ -23,8 +23,10 @@ Eight of the heroes are stylised after colleagues shown on the public page https
 (face, hair, beards, glasses, necklines) are modelled in code in `tools/looks.mjs` and `tools/models/heads.mjs`; no part of
 a photo is in the models. The photos are black and white, so hair, eye and skin colours are guesses.
 
-The pictures in `web/photos/` are pixel portraits made for this game by `tools/avatars.py`, after the photos on that same page. The
-photos themselves are **not** CC0, are not covered by the licence above and are not part of the game.
+The pictures in `web/photos/` are pixel portraits made for this game by `tools/avatars.py`: 0 to 7 after the photos on that same
+page, 9, 10 and `mate-0` to `mate-20` after the people's own profile pictures, 8 is a neutral figure that shows nobody's looks, and
+11 to 14 are invented. The photos themselves are **not** CC0, are
+not covered by the licence above and are not part of the game.
 
 ## Textures
 

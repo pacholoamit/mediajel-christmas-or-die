@@ -75,17 +75,26 @@ test "level up: two levels at once are both owed" {
     assert g.level == 3 && g.owed == 2 && g.xp == 0.0
 }
 
-test "level up: two or three a night, with the swarms there are" {
+test "level up: one or two a night once it's under way, and next to nothing stays owed" {
     let g = alone(.Megan)
-    for swarm in [45.0f32, 135.0, 340.0, 780.0, 1400.0, 2700.0, 7500.0, 7500.0] {
-        g.xp += swarm
+    let owed: u64 = 0
+    for number in 1..26 {
+        let night = g.night(number)
+        for i in 0..BREED_COUNT { g.xp += 0.9 * night.count(breed_at(i)).to_f32() * breed_at(i).body().lesson }
         let before = g.level
         while g.xp >= g.next_level() {
             g.xp -= g.next_level()
             g.level += 1
         }
-        assert g.level - before >= 2 && g.level - before <= 5
+        let gained = g.level - before
+        assert gained >= 1 && gained <= 4
+        if number >= 10 { assert gained <= 2 }
+        // The morning's pick pays out two of them.
+        owed += gained
+        owed -= std.num.min(owed, 2)
+        assert owed <= 5
     }
+    assert owed == 0
 }
 
 test "level up: what's full isn't offered while there's enough else" {

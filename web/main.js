@@ -7,8 +7,6 @@ window.MJ = window.MJ || {};
   /** Seconds in one step of the rules, and the player at this page. */
   const STEP = 1 / 30, ME = 0;
   const LAYERS = 15, LONGEST_STEP = 0.05, HUD_SECONDS = 0.1, WALL = 5, HQ = 64;
-  /** Heroes whose ability needs a spot, as in `Hero.aims`: Jenny, Cortney, Ben, Saint Nick. */
-  const AIMED = new Set([3, 4, 6, 13]);
   /** Mesh ids of the swarm, for how loud it is: the old kinds, and the new ones with the bosses. */
   const isHorde = (mesh) => (mesh >= 30 && mesh <= 35) || (mesh >= 54 && mesh <= 64);
   const FLOATS = 10, SPRITE = 12, EARSHOT = 26;
@@ -43,6 +41,9 @@ window.MJ = window.MJ || {};
 
   const breathe = () => new Promise((done) => setTimeout(done, 0));
 
+  /** Whether there's a town that could be lost. */
+  let town = false;
+
   async function open() {
     const bar = $('loading-bar'), steps = LAYERS + 4;
     let step = 0;
@@ -51,6 +52,8 @@ window.MJ = window.MJ || {};
     await next();
     const blood = await MJ.openBlood(bytesOf('wasm'));
     await next();
+    if (!window.DecompressionStream) throw new Error("This browser can't unpack the game. A current Chrome, Edge, Firefox or Safari can.");
+    const unzip = (bytes) => new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
     const textures = {}, how = { colorSpaceConversion: 'none', premultiplyAlpha: 'none' };
     for (let i = 0; i < LAYERS; i++) {
       const [color, detail] = ['color', 'detail'].map((part) => new Blob([bytesOf(`texture-${i}-${part}`)], { type: 'image/webp' }));
@@ -61,7 +64,7 @@ window.MJ = window.MJ || {};
       await next();
     }
     root.style.setProperty('--smear', `url("${MJ.paintSmear(360, 720, [[0.33, 0.44, 0.21, -0.16], [0.70, 0.66, 0.20, 0.14]])}")`);
-    const pack = JSON.parse($('pack').textContent), bin = bytesOf('pack-bin').buffer;
+    const pack = JSON.parse($('pack').textContent), bin = await unzip(bytesOf('pack-bin'));
     await next();
     const renderer = MJ.createRenderer($('view'), { pack, bin, textures });
     for (const mesh of renderer.loaded ?? []) blood.loaded(mesh);
@@ -117,12 +120,12 @@ window.MJ = window.MJ || {};
       /** The figure of a hero, or the neutral one while theirs is missing. */
       heroFigure: (i) => app.figure(MJ.HEROES[i]) || app.figure(STAND_IN),
       // Without a picture, null: then the crew board writes their initials.
-      matePhoto(i) { const tag = $(`photo-c${i}`); return tag && `data:image/webp;base64,${tag.textContent.trim()}`; },
+      matePhoto(i) { const tag = $(`photo-mate-${i}`); return tag && `data:image/webp;base64,${tag.textContent.trim()}`; },
       photo(i) { const tag = $(`photo-${i}`); return (photos[i] ??= tag && `data:image/webp;base64,${tag.textContent.trim()}`); },
 
       // Screens
       toTitle() {
-        playing = paused = over = false;
+        playing = paused = over = town = false;
         app.clear();
         blood.title();
         renderer.clearStains();
@@ -147,7 +150,7 @@ window.MJ = window.MJ || {};
         nights = bosses = [];
         met = SHAMBLER;
         speed = 1;
-        playing = true;
+        playing = town = true;
         paused = over = wasNight = false;
         screen = SCREEN.PLAYING;
         inspectedAt = null;
@@ -194,7 +197,7 @@ window.MJ = window.MJ || {};
         if (!hero) return;
         if (hero.out) { done(10); return; }
         if (hero.rest > 0) { done(8); return; }
-        if (AIMED.has(hero.who)) app.set(AIM.ABILITY, 0); else done(give(ORDER.ABILITY, { x: hero.x, y: hero.y }));
+        if (heroes[hero.who].aims) app.set(AIM.ABILITY, 0); else done(give(ORDER.ABILITY, { x: hero.x, y: hero.y }));
       },
       /** The skill of the contractor in this place, counted from 0. */
       skill(place) {
@@ -411,11 +414,22 @@ window.MJ = window.MJ || {};
       if (app.playing()) input.update(dt);
       camera.update(dt, app.calm);
       if (!playing || over) drift();
+      aim();
+      drawScene();
+      playSounds();
+      since += dt;
+      if (since >= HUD_SECONDS) refreshAll();
+    }
 
-      const { mode } = app, [x, y] = input.pointer.touch ? aimedAt ?? [-99, -99] : input.spot;
-      const aiming = mode && app.playing() && (input.pointer.touch ? aimedAt : input.pointer.inside);
+    /** Tells the rules what is on the screen, and where the thing in hand would land: under the mouse, or where a finger tapped. */
+    function aim() {
+      const { mode } = app, { touch, inside } = input.pointer, [x, y] = touch ? aimedAt ?? [-99, -99] : input.spot;
+      const aiming = mode && app.playing() && (touch ? aimedAt : inside);
       blood.look(camera.eye.x, camera.eye.y, camera.eye.distance * 1.7 + 10);
       blood.hover(aiming ? mode.aim : AIM.NOTHING, mode?.which ?? 0, x, y);
+    }
+
+    function drawScene() {
       scene = blood.scene();
       if (scene.ground) renderer.setGround(scene.ground);
       if (scene.light) renderer.setLight(scene.light);
@@ -427,17 +441,22 @@ window.MJ = window.MJ || {};
         instances: scene.instances, counts: scene.counts, sprites: scene.sprites, spriteCount: scene.spriteCount + extra,
         lights: scene.lights, lightCount: scene.lightCount,
       });
+    }
 
+    function playSounds() {
       sound.listen?.(camera.eye);
       const heard = blood.heard();
       sound.heard?.(heard);
       sound.tones(blood.tones());
       sound.cues(blood.cues(), Math.min(1, 16 / camera.eye.distance));
-      since += dt;
-      if (since >= HUD_SECONDS) {
-        if (playing && !over) refresh();
-        else { since = 0; blood.news(); sound.surround({ ...s, near: loudness(), running: true, playing: false, paused, boss: 0 }); }
-      }
+    }
+
+    /** The interface while a game runs; behind the title and the end only the sound of the place. */
+    function refreshAll() {
+      if (playing && !over) { refresh(); return; }
+      since = 0;
+      blood.news();
+      sound.surround({ ...s, near: loudness(), running: true, playing: false, paused, boss: 0 });
     }
 
     /** Behind the title and the end, the camera walks slowly around HQ. */
@@ -468,7 +487,7 @@ window.MJ = window.MJ || {};
     console.error(e);
     const words = e instanceof WebAssembly.RuntimeError ? `Blood stopped: ${e.message}` : e.message || String(e);
     $('hud').hidden = true;
-    (screens ?? MJ.createScreens($('screens'), {})).broken(words);
+    (screens ?? MJ.createScreens($('screens'), {})).broken(words, town);
   }
   addEventListener('error', (e) => { if (e.error instanceof WebAssembly.RuntimeError) fail(e.error); });
 

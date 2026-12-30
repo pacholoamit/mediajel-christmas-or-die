@@ -92,6 +92,10 @@ window.MJ = window.MJ || {};
   /** A cue that comes along with one of these is the same thing told twice. */
   const TWICE = { launcher: 'mortar', mortar: 'mortar', skill: 'ability' };
   const BOSSES = ['butcher', 'krampus', 'team', 'colossus', 'queen'];
+  /** Straight ahead, for bosses that don't say where they are. */
+  const AHEAD = { pan: 0, near: 0.9, rate: 1 };
+  /** For sounds of the interface: as near as can be, whatever the camera does. */
+  const NOWHERE = { pan: 0, near: 1, rate: 1, stage: 1, height: 1, echo: 1 };
   /** Interface sounds come from nowhere in town. */
   const FLAT = new Set(['refuse', 'button', 'pick', 'door', 'ready', 'warn', 'clang', 'level', 'cash', 'dawn', 'dusk', 'horn', 'siren', 'box', 'milestone', 'end']);
 
@@ -101,6 +105,16 @@ window.MJ = window.MJ || {};
    */
   const SCORE = { quiet: 32, 'night-low': 34.4, 'night-drums': 17.2, 'night-high': 34.4, boss: 17.2 };
   const NIGHT = ['night-low', 'night-drums', 'night-high', 'boss'];
+  /** How slowly each part of the night comes and goes, in seconds. */
+  const PACE = { 'night-low': 0.8, 'night-drums': 0.8, 'night-high': 1.2, boss: 0.6 };
+  /** How loud each part is, in decibels; null is silence. The more heat, from 0 to 1, the more of them play. */
+  const swarmMix = (heat) => ({
+    'night-low': -1,
+    'night-drums': heat > 0.06 ? -8 + 8 * Math.min(1, heat * 1.3) : null,
+    'night-high': heat < 0.4 ? null : -9 + 10 * heat,
+    boss: null,
+  });
+  const BOSS_MIX = { 'night-low': null, 'night-drums': 1, 'night-high': null, boss: 2 };
   /** Broken bits of the two carols for the day, in hertz, one note a beat. */
   const SCRAPS = [[659, 988, 988, 880, 784, 740, 659, 587], [784, 740, 784, 659, 784, 740, 784, 659], [988, 1047, 880, 988, 1047, 1175], [659, 784, 740, 659]];
   const BOX = 1054;
@@ -300,17 +314,26 @@ window.MJ = window.MJ || {};
         if (!first) notes.forEach((hertz, i) => sound('box', { rate: hertz * tune / BOX, wait: i * beat, force: 0.42 }));
       }
 
+      /** Once it has begun, the music of the night holds on for longer than it takes to begin. */
+      const isNight = (now) => now.playing && now.night > (playing.length ? 0.42 : 0.6);
+
+      function byDay(now, hush) {
+        if (playing.length) dawn();
+        ease('quiet', now.playing ? 3.5 : 7, 2);
+        if (now.playing && !hush) rummage();
+      }
+      function byNight(now, hush) {
+        if (!playing.length) dusk();
+        ease('quiet', null, 1.2);
+        // The swarm goes on coming while a boss is there, so the heat goes on rising.
+        const heated = warm(now), mix = now.boss > 0 ? BOSS_MIX : swarmMix(heated);
+        for (const name of NIGHT) ease(name, mix[name] === null ? null : mix[name] - hush, PACE[name]);
+      }
+
       return (now) => {
-        const dark = now.playing && now.night > (playing.length ? 0.42 : 0.6), hush = now.paused || (now.screen ?? 1) !== 1 ? 7 : 0;
-        if (dark && !playing.length) dusk();
-        if (!dark && playing.length) dawn();
-        ease('quiet', dark ? null : now.playing ? 3.5 : 7, dark ? 1.2 : 2);
-        if (!dark) { if (now.playing && !hush) rummage(); return; }
-        const h = warm(now), boss = now.boss > 0;
-        ease('night-low', boss ? null : -1 - hush, 0.8);
-        ease('night-drums', boss ? 1 - hush : h > 0.06 ? -8 + 8 * Math.min(1, h * 1.3) - hush : null, 0.8);
-        ease('night-high', boss || h < 0.4 ? null : -9 + 10 * h - hush, 1.2);
-        ease('boss', boss ? 2 - hush : null, 0.6);
+        // Behind a pause and the cards of the morning it steps back.
+        const hush = now.paused || (now.screen ?? 1) !== 1 ? 7 : 0;
+        if (isNight(now)) byNight(now, hush); else byDay(now, hush);
       };
     }
 
@@ -339,22 +362,38 @@ window.MJ = window.MJ || {};
       return buffers[`${kind}-${s.turn + 1}`];
     }
 
+    /** Too soon after the last one, too many of them, or too much going on altogether. */
+    function crowdedOut(kind, how, s, start) {
+      const most = VOICES + (how.gap >= 0.25 ? SELDOM : 0);
+      return start - s.last < how.gap || s.voices >= how.voices || (!FLAT.has(kind) && sounding >= most);
+    }
+
+    /** The seat of something that didn't say where it is: bosses in the middle, all others somewhere in town. */
+    const unplaced = (kind, s) => (BOSSES.includes(kind) || kind === 'down' ? AHEAD : s.seats[Math.floor(Math.random() * s.seats.length)]);
+
+    /** Where a sound comes from, and what the way through the cold air leaves of it. */
+    function place(kind, at, s) {
+      if (FLAT.has(kind)) return NOWHERE;
+      const seat = at ? spot(...at) : unplaced(kind, s);
+      return { ...seat, stage, height: 0.55 + 0.45 * clamp(18 / ear.distance, 0, 1), echo: 1.6 - 0.8 * seat.near };
+    }
+
     /** `force` is 1 for an ordinary one. `at` is the place in town, or nothing. */
     function sound(kind, { at = null, force = 1, rate = 1, wait = 0 } = {}) {
       const how = KINDS[kind];
       if (!how || !running()) return;
+      const start = ctx.currentTime + wait;
       // The milestone piece is in E major, the carol in E minor: the music box waits until it's over.
-      if (kind === 'box' && ctx.currentTime + wait < solo) return;
-      const s = crowding(kind), now = ctx.currentTime, flat = FLAT.has(kind);
-      if (now + wait - s.last < how.gap || s.voices >= how.voices || (!flat && sounding >= VOICES + (how.gap >= 0.25 ? SELDOM : 0))) return;
+      if (kind === 'box' && start < solo) return;
+      const s = crowding(kind);
+      if (crowdedOut(kind, how, s, start)) return;
       const buffer = pick(kind, how.files, s);
       if (!buffer) return;
-      s.last = now + wait;
-      if (kind === 'milestone') solo = now + wait + buffer.duration;
-      const seat = flat ? { pan: 0, near: 1, rate: 1 } : at ? spot(...at) : BOSSES.includes(kind) || kind === 'down' ? { pan: 0, near: 0.9, rate: 1 } : s.seats[Math.floor(Math.random() * s.seats.length)];
-      const height = flat ? 1 : 0.55 + 0.45 * clamp(18 / ear.distance, 0, 1);
-      const gain = db(how.gain) * force * (flat ? 1 : stage) * (0.25 + 0.75 * seat.near) * height / (1 + s.count / 14) ** 0.3;
-      strike(s, buffer, { gain, pan: seat.pan, dull: flat ? 1 : seat.near * height, rate: rate * seat.rate * (1 + (Math.random() * 2 - 1) * how.loose), space: how.space * (flat ? 1 : 1.6 - 0.8 * seat.near), wait, to: how.music ? desk.music : desk.dry });
+      s.last = start;
+      if (kind === 'milestone') solo = start + buffer.duration;
+      const from = place(kind, at, s);
+      const gain = db(how.gain) * force * from.stage * (0.25 + 0.75 * from.near) * from.height / (1 + s.count / 14) ** 0.3;
+      strike(s, buffer, { gain, pan: from.pan, dull: from.near * from.height, rate: rate * from.rate * (1 + (Math.random() * 2 - 1) * how.loose), space: how.space * from.echo, wait, to: how.music ? desk.music : desk.dry });
       if (how.duck) duck(how.duck[0] * clamp(gain / db(how.gain), 0, 1.3), how.duck[1], wait);
     }
 

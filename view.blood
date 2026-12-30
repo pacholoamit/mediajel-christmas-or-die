@@ -285,18 +285,23 @@ pub fn View.bar(mut v: View, x: f32, y: f32, height: f32, width: f32, health: f3
 
 // ---- The people ----
 
-/// Until they have models of their own, the last three heroes and the legends borrow one.
-priv fn Hero.mesh(h: Hero) -> u64 {
+const LEGEND_MODELS: u64 = 65
+const KRAMPUS_ZOMBIE: u64 = 35
+
+/// The three heroes without a likeness share the hooded figure. Until the page has the legends' models, others stand in.
+priv fn View.hero_model(v: View, h: Hero) -> u64 {
+    let i = h.index()
+    if i >= FIRST_LEGEND && v.has(LEGEND_MODELS + i - FIRST_LEGEND) { return LEGEND_MODELS + i - FIRST_LEGEND }
     match h {
         .Nutcracker => 49,
-        .Krampus => 35,
-        _ => std.num.min(40 + h.index(), 48),
+        .Krampus => KRAMPUS_ZOMBIE,
+        _ => std.num.min(40 + i, 48),
     }
 }
 
 priv fn View.model_of(v: View, r: Role) -> u64 {
     match r {
-        .Lead(hero) => hero.mesh(),
+        .Lead(hero) => v.hero_model(hero),
         .Mate(_) => if v.has(53) { 53 } else { 49 },
         .Guard | .Backup => 49,
     }
@@ -324,8 +329,11 @@ priv fn View.draw_people(mut v: View, g: Game) {
         let time = if u.out { 9.0 } else if clip == 3.0 { u.since } else { g.wall + i.to_f32() * 0.37 }
         let picked = v.picked.contains(u.id)
         let tint = if u.hurt > 0.0 { 1.0 } else if picked { 6.0 } else { 0.0 }
-        let scale: f32 = if u.role == .Lead(.Krampus) { 0.55 } else { 1.0 }
-        v.stand(Stand { mesh: v.model_of(u.role), x, y, yaw: u.heading, scale, clip, time, tint, amount: 0.5, seed: u.coat() })
+        let mesh = v.model_of(u.role)
+        let scale: f32 = if mesh == KRAMPUS_ZOMBIE { 0.55 } else { 1.0 }
+        v.stand(Stand { mesh, x, y, yaw: u.heading, scale, clip, time, tint, amount: 0.5, seed: u.coat() })
+        // His lantern, which also tells him from the other Krampus in the dark
+        if u.role == .Lead(.Krampus) && !u.out { v.lamp(x, y, 1.0, 5.0, 2.4, 0.25, 0.12) }
         v.draw_badge(u, x, y, picked)
     }
 }

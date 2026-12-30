@@ -19,6 +19,8 @@ export const MEN = (n) => `quaternius-men/${n}.glb`
 export const WOMEN = (n) => `quaternius-women/${n}.glb`
 export const parts = (file, which) => [file, (p) => (which.test(p.name) ? dress(p) : null)]
 
+/** Paints with `inked`, after `mark` has had its say about which region a point belongs to. */
+export const marked = (inked, mark) => (mark ? (info) => inked({ ...info, region: mark(info.region, info.p) }) : inked)
 /** How far `v` has come from `a` to `b`, 0 to 1. */
 export const between = (v, a, b) => Math.min(1, Math.max(0, (v - a) / (b - a)))
 export const noise = (p, k = 1) => {
@@ -95,7 +97,7 @@ export const santaHat = (m) => {
   })
 }
 /** Glowing eyes. With `place` they follow a moved head and lie on its face. */
-export const eyes = (glow = 150, place) => (m, front) => {
+export const glowingEyes = (glow = 150, place) => (m, front) => {
   m.ink(0xe2e6a8, 'plain', { glow, vary: 0 })
   const on = (p) => {
     if (!place) return p

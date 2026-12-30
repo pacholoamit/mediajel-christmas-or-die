@@ -24,9 +24,11 @@ priv fn skill(mut g: Game, m: Mate, x: f32 = 40.0, y: f32 = 40.0) {
 test "every contractor has a number of their own, and words for the page" {
     for i in 0..MATE_COUNT {
         assert mate_at(i).index() == i
-        assert mate_line(i).split("\t").len() == 6
+        let line = mate_line(i).split("\t")
+        assert line.len() == 7 && line[0].starts_with(line[6]) && !line[6].is_empty()
     }
     assert mate_line(MATE_COUNT) == ""
+    assert mate_line(Mate.JohnJoseph.index()).ends_with("\tJohn Joseph") && mate_line(Mate.JackyLou.index()).ends_with("\tJacky Lou")
 }
 
 test "every combo has a hero and contractors who exist, and words for the page" {

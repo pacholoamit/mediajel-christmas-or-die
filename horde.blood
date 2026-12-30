@@ -91,7 +91,7 @@ pub fn Game.add_zombie(mut g: Game, breed: Breed, x: f32, y: f32, mood: Mood) {
     let (px, py) = g.open_spot(x, y)
     let luck = g.random()
     let heading = if mood == .Asleep { g.random() * std.f32.TAU - std.f32.PI } else { std.f32.atan2(64.0 - py, 64.0 - px) }
-    let full = breed.body().health * g.foes.health * (if breed.is_boss() { g.foes.rank } else { 1.0 })
+    let full = breed.body().health * (if breed.is_boss() { g.foes.rank } else { g.foes.health })
     let ice = if breed == .Colossus { full * ICE } else { 0.0 }
     g.zombies.push(Zombie { breed, x: px, y: py, hp: full, full, heading, mood, luck, ice })
 }
@@ -405,6 +405,8 @@ pub fn Game.shoot(mut g: Game, i: u64, damage: f32, x: f32, y: f32) {
         let (dx, dy) = field_unit(x - z.x, y - z.y)
         dx * z.heading.cos() + dy * z.heading.sin() > 0.5
     }
+    // One of them rings for all that are hit in the same step.
+    if shielded && z.hurt <= 0.0 && !g.calls.any({ c => c.0 == HEARD_GLANCE.to_f32() }) { g.call(HEARD_GLANCE, z.x, z.y) }
     g.wound(i, if shielded { damage * 0.3 } else { damage }, .Bullet)
 }
 
