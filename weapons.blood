@@ -309,6 +309,7 @@ pub fn Game.step_fire(mut g: Game) {
     let jumps = cortney < g.players.len() && g.has_last_form(cortney)
     for i in 0..g.zombies.len() {
         let z = g.zombies[i]
+        if z.ablaze > 0.0 { g.zombies[i].ablaze = z.ablaze - STEP }
         if z.fire <= 0.0 || z.hp <= 0.0 { continue }
         g.by(.Fire, z.lit)
         g.wound(i, z.burn * STEP, .Fire)

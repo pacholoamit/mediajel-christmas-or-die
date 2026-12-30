@@ -10,10 +10,10 @@ window.MJ = window.MJ || {};
   /** Name, and what's different, as in nights.blood. */
   MJ.DIFFICULTIES = [
     ['Easy', '40% fewer zombies, more money, and HQ is whole again every morning. Half the score.'],
-    ['Medium', 'The whole swarm. From here on, every night counts double for new people.'],
+    ['Medium', 'The whole swarm, and a boss every 2 nights from night 5. From here on, every night counts double for new people.'],
     ['Hard', 'A third more zombies, tougher ones, and two sides from night 3. Score times 1.5.'],
-    ['Nightmare', '70% more zombies, special ones early, and a boss every 3 nights. Score times 2.5.'],
-    ['All hands', 'Twice the swarm from every side, every night, and a boss every 2 nights. Score times 4.'],
+    ['Nightmare', '40% more zombies, special ones early, and a boss every 2 nights from night 4. Score times 2.5.'],
+    ['All hands', 'From every side, every night, special ones early, and a boss every 2 nights from night 3. Score times 4.'],
   ];
 
   const nights = (n) => `${n} ${n === 1 ? 'night' : 'nights'}`;

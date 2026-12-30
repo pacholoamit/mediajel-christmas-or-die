@@ -272,7 +272,7 @@ test "heroes and gifts raise the income" {
     assert near(plain.income(), Kind.plan(.Hq).income * 1.3)
     let hannah = open_town_with(.Hannah)
     hannah.raise(.Accounts, 70, 60)
-    assert near(hannah.income(), Kind.plan(.Hq).income + Kind.plan(.Accounts).income * 1.4)
+    assert near(hannah.income(), Kind.plan(.Hq).income + Kind.plan(.Accounts).income * 1.2)
 }
 
 test "ammunition is made up to what the store holds" {

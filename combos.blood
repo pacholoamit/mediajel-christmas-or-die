@@ -80,7 +80,7 @@ pub fn Combo.words(c: Combo) -> (str, str, str) {
         .WhiteGlove => ("White Glove", "Buildings within reach can't be hurt for 6 seconds.", "One for deadlines, one for walls."),
         .LiveDeploy => ("Live Deploy", "The sentry guns fire 40% faster.", "Somebody who reloads while it's running."),
         .ReleaseTrain => ("Release Train", "The sentry guns stay until dawn.", "One who pushes, one who tests."),
-        .PaidInFull => ("Paid in Full", "Close the Deal pays $$1 more for every zombie.", "Somebody who sees that the money comes in."),
+        .PaidInFull => ("Paid in Full", "Close the Deal pays 25 cents more for every zombie.", "Somebody who sees that the money comes in."),
         .EnterprisePlan => ("Enterprise Plan", "Lasts 8 seconds longer, and gun nests hit 25% harder meanwhile.", "One for the gun nests, one for the numbers."),
         .Overtime => ("Overtime", "Guards fire 40% faster for 10 seconds.", "Somebody with an eye on deadlines."),
         .OpenEnrollment => ("Open Enrollment", "One free guard with every payday.", "One for the money, one for the beds."),

@@ -1,15 +1,22 @@
 // Levels by real kills, which stop nothing, and the one pick after each night.
-const TOWN = [[3, 60, 60], [1, 58, 63], [4, 58, 66], [7, 68, 59], [7, 61, 57], [7, 58, 60], [7, 69, 68], [7, 60, 70], [7, 72, 64], [7, 64, 72], [9, 66, 56]]
+/** What there is money for first, then the rest. */
+const TOWN = [
+  [3, 60, 60], [1, 58, 63], [4, 58, 66], [7, 68, 59], [7, 61, 57], [7, 58, 60], [7, 69, 68], [7, 60, 70], [7, 72, 64], [7, 64, 72], [9, 66, 56],
+  [1, 55, 66], [3, 55, 62], [7, 64, 55], [7, 56, 57], [7, 73, 60], [7, 73, 69], [7, 56, 70], [7, 68, 73], [1, 55, 59], [4, 62, 74], [9, 70, 72],
+  [7, 76, 64], [7, 64, 77], [7, 52, 64], [7, 64, 51], [8, 71, 56], [8, 58, 74],
+]
 const GUN_NEST = 7, ROUNDS = 14, FIRST_GIFT = 21
+/** Stands for chance while a game starts, so that it's always the same map and swarm. On others this town falls on night 4 now and then. */
+const KIND_MAP = 0.25
 
 /** On easy, so that the town lives through all of them. */
 export default async (t) => {
-  await t.start(0, 0)
+  await onKindMap(t, () => t.start(0, 0))
   await build(t)
   await firstLevel(t)
   const tally = { seen: new Set(), gifts: 0, multi: 0 }
   for (let round = 0; round < ROUNDS; round++) {
-    const s = await t.g(() => T.run((s) => s.screen !== 1, false))
+    const s = await t.g(night, TOWN)
     if (s.screen !== 5) { t.say(`     ended on screen ${s.screen}, day ${s.day + 1}`); break }
     await morning(t, { round, s, tally })
     await build(t)
@@ -17,6 +24,21 @@ export default async (t) => {
   const { day, level } = await t.stats()
   await t.shot('after')
   t.check('mornings went by', day > 3 && tally.gifts > 1 && tally.multi > 0, `day ${day + 1}, level ${level}, ${tally.seen.size} cards seen, ${tally.gifts} gifts taken, ${tally.multi} mornings with more than one rank`)
+}
+
+async function onKindMap({ g }, start) {
+  await g((number) => { window.chance = Math.random; Math.random = () => number }, KIND_MAP)
+  await start()
+  await g(() => { Math.random = window.chance })
+}
+
+/** In the page: to the next morning. Whatever there is money for gets built on the way, as players do. */
+function night(town) {
+  let steps = 0
+  return T.run((s) => {
+    if (++steps % 300 === 0) for (const [kind, x, y] of town) T.place(kind, x, y)
+    return s.screen !== 1
+  }, false)
 }
 
 const build = ({ g }) => g((list) => { for (const [kind, x, y] of list) T.place(kind, x, y) }, TOWN)

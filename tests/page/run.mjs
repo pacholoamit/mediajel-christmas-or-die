@@ -17,7 +17,7 @@ const SUITES = [
   { name: 'statistics', on: DESK }, { name: 'statistics', on: PHONE, title: 'statistics, on a phone' }, { name: 'touch', on: PHONE },
   { name: 'cards', on: DESK }, { name: 'cards', on: PHONE, title: 'cards, on a phone' },
   { name: 'controls', on: DESK }, { name: 'town', on: DESK }, { name: 'rack', on: DESK }, { name: 'crew', on: DESK },
-  { name: 'title', on: DESK },
+  { name: 'title', on: DESK }, { name: 'grid', on: DESK }, { name: 'blasts', on: DESK },
 ]
 /** Milliseconds for a click or for loading. Long, because other programs may be keeping the computer busy. */
 const PATIENCE = 120000

@@ -97,7 +97,7 @@ pub fn Game.power_share(g: Game) -> f32 { if g.boosts.uptime > 0.0 { 1.0 } else 
 
 /// Dollars a second as the town runs now: `output` is already in it.
 pub fn Game.income(g: Game) -> f32 {
-    let accounts: f32 = if g.leads(.Hannah) { 1.4 } else { 1.0 }
+    let accounts: f32 = if g.leads(.Hannah) { 1.2 } else { 1.0 }
     let total: f32 = 0.0
     for b in g.buildings {
         if !b.up { continue }

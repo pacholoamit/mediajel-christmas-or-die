@@ -7,7 +7,7 @@
     "web/fonts/fonts.css",
     "tools/{build-pack,check-pack,sheet}.mjs",
     "tools/viewer.js",
-    "tests/page/{crew,controls,town,mornings,endless,title,touch,rack,statistics,cards}.mjs",
+    "tests/page/{crew,controls,town,mornings,endless,title,touch,rack,statistics,cards,grid,blasts}.mjs",
     "tests/{run,page/run}.mjs",
     "tests/tools/*.test.mjs"
   ]

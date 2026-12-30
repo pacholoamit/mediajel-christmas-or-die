@@ -99,7 +99,7 @@ pub fn Game.next_level(g: Game) -> f32 {
 /// What a zombie that drops brings in. Heroes with an eye for it get more out of those that drop near them.
 pub fn Game.earn(mut g: Game, z: Zombie) {
     let eye = g.best_near(.Collector, z.x, z.y)
-    if g.bounty > 0.0 { g.gain(3.0 + g.skill_of(.Hannah) + g.bonus(.PaidInFull, 1.0)) }
+    if g.bounty > 0.0 { g.gain(0.25 + 0.05 * g.skill_of(.Hannah) + g.bonus(.PaidInFull, 0.25)) }
     if g.boosts.notice > 0.0 { g.gain(NOTICE_PAY) }
     g.gain(0.2 * g.rank(.LooseChange) + 0.1 * eye)
     let burn = if g.rally > 0.0 { g.bonus(.TokenBurn, 1.0) } else { 0.0 }

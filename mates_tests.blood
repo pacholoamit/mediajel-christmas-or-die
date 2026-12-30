@@ -175,15 +175,15 @@ test "hot reload: every gun 40% faster for six seconds" {
     assert g.fire_rate() == before
 }
 
-test "final notice: two dollars for every zombie that drops in eight seconds" {
+test "final notice: a dollar for every zombie that drops in eight seconds" {
     let g = company(.Megan, [.Cherry])
     skill(mut g, .Cherry)
     let before = g.cash
     drop_one(mut g, .Shambler)
-    assert close_to(g.cash - before, 2.0)
+    assert close_to(g.cash - before, 1.0)
     people_run(mut g, 8.1)
     drop_one(mut g, .Shambler)
-    assert close_to(g.cash - before, 2.0)
+    assert close_to(g.cash - before, 1.0)
 }
 
 // ---- Help that's always on ----
@@ -266,10 +266,10 @@ test "live deploy: ben's sentry guns fire 40% faster" {
     assert more > 1.4 && more < 1.55
 }
 
-test "paid in full: a dollar more while the deal is on" {
+test "paid in full: twice the pay while the deal is on" {
     let g = company(.Hannah, [.Cherry])
     assert g.ability(0, 0.0, 0.0) is .None
     let before = g.cash
     drop_one(mut g, .Shambler)
-    assert close_to(g.cash - before, 4.0)
+    assert close_to(g.cash - before, 0.5)
 }

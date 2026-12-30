@@ -284,7 +284,7 @@ test "a big swarm gets to town in waves, and all of it before the longest night 
 
 test "those who find the valley full wait at its edge, and still come the day after" {
     // A night without a boss.
-    let g = at_dawn_of(12)
+    let g = at_dawn_of(13)
     let _ = g.raise(.Generator, 70, 60)
     while g.zombies.len() < 5900 { g.add_zombie(.Shambler, 20.0, 20.0, .Asleep) }
     g.time = DAY_LEN - STEP * 2.5
@@ -294,7 +294,7 @@ test "those who find the valley full wait at its edge, and still come the day af
     assert waiting == 5500 - 100
     g.zombies.truncate(100)
     g.advance(STEP * 2.0)
-    assert g.day == 13 && g.arrivals.len() == g.tonight
+    assert g.day == 14 && g.arrivals.len() == g.tonight
     assert g.zombies.len() >= waiting
 }
 
@@ -387,18 +387,15 @@ test "the title scene never loses its headquarters and never runs dry" {
 test "on the title krampus drops by, one at a time, and whoever is knocked out stands up again" {
     let g = Game.new(3)
     g.show_off()
-    let visits: u64 = 0
-    let was_here = false
-    let stood_up = false
     let scenery = g.crates.len()
-    for _ in 0..180 {
-        g.units[0].out = true
-        live(mut g, 1.0)
-        stood_up = stood_up || !g.units[0].out
-        let here = count_kind(g, .Krampus)
-        assert here <= 1 && g.arrivals.len() <= 8 && g.crates.len() <= scenery + 1
-        if here == 1 && !was_here { visits += 1 }
-        was_here = here == 1
+    g.crates.push(Crate { x: 60.0, y: 60.0, cash: 100.0, prize: true })
+    g.arrivals.push(Arrival { at: 0.0, breed: .Runner, side: .North })
+    g.units[0].out = true
+    // Nobody falls here, so once he has come he stays.
+    for _ in 0..5400 {
+        calendar_hold_title(mut g)
+        assert count_kind(g, .Krampus) <= 1
     }
-    assert visits > 0 && stood_up
+    assert count_kind(g, .Krampus) == 1 && !g.units[0].out
+    assert g.arrivals.is_empty() && g.crates.len() == scenery
 }

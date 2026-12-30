@@ -362,9 +362,9 @@ window.MJ = window.MJ || {};
     }
 
     /** The price of the wall being drawn, and its cells as squares on the ground. */
-    function drawWall(cells) {
+    function drawWall(cells, price) {
       if (!cells) { hud.note(''); return 0; }
-      const cost = blood.catalogue()[WALL].cost, total = cells.length * cost, able = total <= s.cash, at = scene.spriteCount;
+      const total = cells.length * price, able = total <= s.cash, at = scene.spriteCount;
       const [r, g, b] = able ? [0.04, 0.44, 0.20] : [0.55, 0.06, 0.03];
       const room = Math.min(cells.length, Math.floor(scene.sprites.length / SPRITE) - at);
       for (let i = 0; i < room; i++) scene.sprites.set([cells[i][0] + 0.5, cells[i][1] + 0.5, 0.06, 1, 1, 0, r, g, b, 0.58, 10, 0], (at + i) * SPRITE);
@@ -414,32 +414,35 @@ window.MJ = window.MJ || {};
       if (app.playing()) input.update(dt);
       camera.update(dt, app.calm);
       if (!playing || over) drift();
-      aim();
-      drawScene();
+      drawScene(aim());
       playSounds();
       since += dt;
       if (since >= HUD_SECONDS) refreshAll();
     }
 
-    /** Tells the rules what is on the screen, and where the thing in hand would land: under the mouse, or where a finger tapped. */
+    /** Tells the rules what is on the screen, and where the thing in hand would land: under the mouse, or where a finger tapped.
+     *  Answers the grid to draw around a building in hand. */
     function aim() {
       const { mode } = app, { touch, inside } = input.pointer, [x, y] = touch ? aimedAt ?? [-99, -99] : input.spot;
       const aiming = mode && app.playing() && (touch ? aimedAt : inside);
       blood.look(camera.eye.x, camera.eye.y, camera.eye.distance * 1.7 + 10);
       blood.hover(aiming ? mode.aim : AIM.NOTHING, mode?.which ?? 0, x, y);
+      return aiming && mode.aim === AIM.BUILD ? { size: blood.catalogue()[mode.which].size, x, y } : null;
     }
 
-    function drawScene() {
-      scene = blood.scene();
+    function drawScene(grid) {
+      // The price comes first: it is a text from the rules, and one more text can move their memory from under the scene.
+      const cells = lineFrom && aimedAt ? input.line(lineFrom, aimedAt) : input.wall, price = cells ? blood.catalogue()[WALL].cost : 0;
+      scene = blood.scene(!!grid);
       if (scene.ground) renderer.setGround(scene.ground);
       if (scene.light) renderer.setLight(scene.light);
       if (scene.stainCount) renderer.addStains(scene.stains, scene.stainCount);
-      const extra = drawWall(lineFrom && aimedAt ? input.line(lineFrom, aimedAt) : input.wall);
+      const extra = drawWall(cells, price);
       const dusk = playing && !over ? Math.max(0, 1 - Math.abs(s.time - MJ.DUSK) / 14) : 0;
       renderer.draw({
         camera: camera.eye, time, night: s.night, dusk, weather: 0.35 + s.night * 0.25, shake: app.calm ? 0 : Math.min(s.shake, 1), calm: app.calm,
         instances: scene.instances, counts: scene.counts, sprites: scene.sprites, spriteCount: scene.spriteCount + extra,
-        lights: scene.lights, lightCount: scene.lightCount,
+        lights: scene.lights, lightCount: scene.lightCount, grid: grid && { ...grid, open: scene.open },
       });
     }
 

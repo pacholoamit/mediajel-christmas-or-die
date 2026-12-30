@@ -217,3 +217,55 @@ test "krampus the hero carries a red light, until he's knocked out" {
     assert lights_of(.Krampus, false) == lights_of(.Jake, false) + 1
     assert lights_of(.Krampus, true) == lights_of(.Jake, true)
 }
+
+test "a blast tells the page where, how large and how old it is, and lights its surroundings while it burns" {
+    let g = bare()
+    g.effects.push(Effect { kind: .Boom, x: 40.0, y: 41.0, size: 2.5, age: 0.2, life: 0.8 })
+    let v = View.new()
+    v.draw(g)
+    assert v.sprites.len() == 12
+    assert v.sprites[0] == 40.0 && v.sprites[1] == 41.0 && v.sprites[3] == 2.5 && v.sprites[4] == 0.2 && v.sprites[10] == 3.0
+    assert v.lights.len() == 7 && v.lights[0] == 40.0 && v.lights[1] == 41.0
+    g.effects[0].age = 0.7
+    v.draw(g)
+    assert v.sprites.len() == 12 && v.lights.len() == 0
+}
+
+/// How many sprites of this shape the page gets.
+priv fn shapes(v: View, shape: f32) -> u64 {
+    let n: u64 = 0
+    for i in 0..v.sprites.len() / 12 { if v.sprites[i * 12 + 10] == shape { n += 1 } }
+    n
+}
+
+test "a body flies from where it stood to where it lands, and lies there charred" {
+    let g = bare()
+    g.corpses.push(Corpse { breed: .Shambler, x: 60.0, y: 60.0, heading: 0.0, luck: 0.5, charred: true, fling_x: 2.0, fling_y: 0.0, age: 0.27 })
+    let v = View.new()
+    v.draw(g)
+    assert v.racks[31][0] > 60.5 && v.racks[31][0] < 61.5 && v.racks[31][2] > 0.5
+    g.corpses[0].age = 5.0
+    v.draw(g)
+    assert v.racks[31][0] == 62.0 && v.racks[31][2] == 0.0 && v.racks[31][7] == 5.0
+}
+
+test "whoever burns or looks ablaze gets a flame, and nobody else" {
+    let g = bare()
+    g.zombies.push(Zombie { breed: .Shambler, x: 60.0, y: 60.0, hp: 9.0, fire: 2.0 })
+    g.zombies.push(Zombie { breed: .Shambler, x: 62.0, y: 60.0, hp: 9.0, ablaze: 2.0 })
+    g.zombies.push(Zombie { breed: .Shambler, x: 64.0, y: 60.0, hp: 9.0 })
+    let v = View.new()
+    v.draw(g)
+    assert shapes(v, 6.0) == 2
+}
+
+test "a thrown body comes with pieces, a bloater bursts with bile, and a bullet does neither" {
+    let g = bare()
+    g.effects.push(Effect { kind: .Gore, x: 60.0, y: 60.0, x2: 1.5, y2: 0.5, age: 0.1, life: 1.1 })
+    g.effects.push(Effect { kind: .Gore, x: 62.0, y: 60.0, size: BURST_REACH, age: 0.1, life: 0.9 })
+    g.effects.push(Effect { kind: .Gore, x: 64.0, y: 60.0, age: 0.1, life: 0.6 })
+    let v = View.new()
+    v.draw(g)
+    assert shapes(v, 7.0) == 1 && shapes(v, 3.0) == 1 && shapes(v, 0.0) == 5
+    assert v.lights.is_empty()
+}

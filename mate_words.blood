@@ -17,7 +17,7 @@ pub fn Mate.card(m: Mate) -> Card {
         .Sean => Card { name: "Sean Rizarre Reyes", call: "Sean", role: "Software Engineer",
             buff: "Everyone fires 5% faster.", skill: "Hot Reload", does: "Every gun fires 40% faster for 6 seconds." },
         .Cherry => Card { name: "Cherry Balosa", call: "Cherry", role: "Accounts Receivable Assistant",
-            buff: "8% more income.", skill: "Final Notice", does: "For 8 seconds, every zombie that drops pays $$2." },
+            buff: "8% more income.", skill: "Final Notice", does: "For 8 seconds, every zombie that drops pays $$1." },
         .JohnJoseph => Card { name: "John Joseph Yambao", call: "John Joseph", role: "DevOps Engineer",
             buff: "Generators give 30% more.", skill: "Auto Scaling", does: "Two sentry guns for 30 seconds." },
         .Royce => Card { name: "Royce Adaro", call: "Royce", role: "Senior Paid Media Manager, Programmatic",

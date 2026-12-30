@@ -190,7 +190,8 @@ test "the choir queen heals and hastens the whole swarm" {
     let i = g.zombies.len() - 1
     g.zombies[i].hp = 100.0
     full_run(mut g, 200)
-    assert g.zombies[i].hp > 150.0 && g.zombies[i].hp <= g.zombies[i].full
+    // Three songs so far.
+    assert g.zombies[i].hp > 140.0 && g.zombies[i].hp <= g.zombies[i].full
     assert g.zombies[i].rage > 0.0
 }
 
@@ -214,8 +215,12 @@ test "eight riot santas stay around her, shields outward, until she falls" {
 test "she takes her time once the town is near" {
     let g = swarm_town()
     g.add_boss(.ChoirQueen, 108.0, 64.0)
-    full_run(mut g, 1500)
-    assert boss_at(g, .ChoirQueen).x > 72.0 && boss_at(g, .ChoirQueen).x < 86.0
+    full_run(mut g, 1200)
+    let before = boss_at(g, .ChoirQueen).x
+    full_run(mut g, 300)
+    let way = before - boss_at(g, .ChoirQueen).x
+    // At her usual pace it would be more than nine cells in these ten seconds.
+    assert before < 86.0 && way > 1.0 && way < 4.0
 }
 
 // ---- All of them ----
@@ -335,7 +340,7 @@ priv fn seconds_to_beat(mut g: Game, boss: Breed) -> f32 {
 test "a good town beats every boss on the night it first comes, and headquarters stands" {
     let guns: [(u64, u64, u64); 5] = [(14, 6, 6), (18, 8, 7), (21, 9, 8), (24, 10, 10), (26, 11, 11)]
     for k in 0..5 {
-        let night = 5 + k * 3
+        let night = 5 + k * 2
         let (nests, mortars, teslas) = guns[k]
         let g = town_of(night, nests, mortars, teslas)
         g.foes.rank = g.night(night).rank

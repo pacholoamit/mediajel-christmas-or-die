@@ -10,7 +10,8 @@ Build a town around headquarters by day, hold it by night, and see how many nigh
 **[mediajel-christmas-or-die.vercel.app](https://mediajel-christmas-or-die.vercel.app)**
 
 Or download `index.html` and open it in a browser. The whole game is in that one file, so there's nothing to install and it
-works without the internet. It needs WebGL 2, and Safari 16.4 or newer. So far it has been tested in Chrome on a Mac.
+works without the internet. It needs WebGL 2, and Safari 16.4 or newer. It's tested in Chrome on a Mac, and
+has been tried in Firefox and in the engine behind Safari.
 
 ## What's in it
 
@@ -25,7 +26,8 @@ join once you've lasted long enough in a single game.
 ### Build by day
 
 Beds bring workers, workers and power keep the town running, and ammunition keeps the guns firing. Put up walls and gates,
-gun nests, frost cannons, mortars, tesla trees and floodlights. You can stop time and go on building.
+gun nests, frost cannons, mortars, tesla trees and floodlights. A grid shows where things fit, and you can stop time and go on
+building.
 
 ![A town by day, with walls, guns and headquarters in the middle](docs/screenshots/day.jpg)
 
@@ -36,6 +38,13 @@ first, later from two, and by the thousand. Among them are seven special kinds, 
 Santa behind his shield.
 
 ![The same town at night, attacked from the west and the east](docs/screenshots/night.jpg)
+
+### Blow them up
+
+Drop a gift bomb or call in the sleigh: a flash, a fireball, a shock wave, and zombies flying in all directions. Whoever is
+left at the edge stumbles on in flames.
+
+![A gift bomb goes off at the north gate](docs/screenshots/explosion.jpg)
 
 ### Meet the bosses
 
@@ -70,7 +79,7 @@ Also in the game:
 | Sadie Reyes | Twin machine pistols | **Backup:** six armed colleagues for 35 seconds |
 | Dana Szova | Arc rifle | **Hotfix:** an electric burst that hurts and stuns everything close by |
 | Ben Malone | Heavy machine gun | **Ship It:** three sentry guns for 40 seconds |
-| Hannah Pruett | Long rifle | **Close the Deal:** every zombie that drops pays $3 for 15 seconds |
+| Hannah Pruett | Long rifle | **Close the Deal:** every zombie that drops pays 25 cents for 15 seconds |
 | Megan Oliver | Nail gun | **Retention:** patches up people and buildings around them |
 | Cortney Brown | Flare gun | **Go Viral:** a flare the whole swarm runs after |
 | Jenny Shi | Grenade launcher | **Media Blitz:** nine shells on one spot |

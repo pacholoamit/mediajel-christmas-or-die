@@ -7,6 +7,7 @@ pub const FIRST_THERE: f32 = 14.0
 /// Nobody sets out before this second of the day. It's also when they look for their ways.
 const MUSTER: f32 = 8.0
 /// The last seconds of a night: it gets light, and whoever is left of a beaten swarm falls.
+/// The page has a copy: web/hud.js knows second 112, which is DAY_LEN less this. Change both together.
 pub const DAYBREAK: f32 = 8.0
 /// Day breaks once no more than one in this many of tonight's swarm is left.
 const ONE_IN: u64 = 20

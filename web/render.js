@@ -225,7 +225,33 @@ void main() {
   gl_Position = viewProj * vec4(a_pos, 1.0);
 }`;
 
-  const GROUND_FS = HEAD + FOG + LIGHTING + `
+  /** The grid around the pointer while somebody is building: pale on dark ground, dark on snow, a strong line where the room ends. */
+  const GRID = `
+uniform sampler2D u_grid;   // 1 where the building in hand has room
+uniform vec4 u_build;       // the middle of the grid, how far it reaches, how clearly it shows
+float roomAt(ivec2 at) { return texelFetch(u_grid, clamp(at, ivec2(0), ivec2(${MAP - 1})), 0).r; }
+/** A line of some width at the distance 0, never thinner than a pixel. */
+float lineAt(float d, float wide, float px) { return 1.0 - smoothstep(max(wide, px * 0.6), max(wide, px * 0.6) + px, d); }
+vec3 withGrid(vec3 c, vec2 p, float pale) {
+  float px = max(fwidth(p.x), fwidth(p.y));
+  float clear = u_build.w * (1.0 - smoothstep(u_build.z * 0.45, u_build.z, distance(p, u_build.xy)));
+  if (clear < 0.004) return c;
+  vec2 f = fract(p);
+  vec2 d = min(f, 1.0 - f);
+  ivec2 at = ivec2(floor(p));
+  ivec2 next = ivec2(step(0.5, f)) * 2 - 1;
+  float here = roomAt(at);
+  float ends = max(max((1.0 - roomAt(at + ivec2(next.x, 0))) * lineAt(d.x, 0.07, px), (1.0 - roomAt(at + ivec2(0, next.y))) * lineAt(d.y, 0.07, px)),
+    (1.0 - roomAt(at + next)) * lineAt(max(d.x, d.y), 0.07, px));
+  float cells = max(lineAt(d.x, 0.012, px), lineAt(d.y, 0.012, px)) * smoothstep(0.2, 0.08, px);
+  float stripes = smoothstep(0.30, 0.24, abs(fract((p.x + p.y) * 1.5) - 0.5)) * smoothstep(0.3, 0.12, px);
+  c = mix(c, mix(vec3(0.02, 0.10, 0.07), vec3(0.24, 0.42, 0.36), pale), here * cells * clear * mix(0.34, 0.24, pale));
+  c = mix(c, mix(vec3(0.01, 0.17, 0.09), vec3(0.13, 0.42, 0.26), pale), here * ends * clear * mix(0.85, 0.75, pale));
+  return mix(c, mix(vec3(0.30, 0.05, 0.03), vec3(0.42, 0.07, 0.04), pale), (1.0 - here) * stripes * clear * 0.2);
+}
+`;
+
+  const GROUND_FS = HEAD + FOG + LIGHTING + GRID + `
 in vec3 v_pos;
 in vec3 v_normal;
 uniform sampler2D u_ground;   // road, ice, trampled, darkness, smoothed
@@ -379,7 +405,9 @@ void main() {
     - vec2(earthCol.w * 0.045, 0.0)).r;
   float powder = smoothstep(0.55, 0.86, gust) * skyCol.a * 0.3;
   c = mix(c, (skyCol.rgb + sunCol.rgb * 0.3 * shadow + town) * 0.7, powder);
-  o_color = vec4(store(fogged(c, v_pos, town)), 1.0);
+  // Bare asphalt is dark even by day, and snow lies on it in patches.
+  float dark = max(focus.w, road * smoothstep(0.35, 0.12, luma(c)));
+  o_color = vec4(store(withGrid(fogged(c, v_pos, town), p, dark)), 1.0);
 }`;
 
   /** Places a vertex of an instance: baked animation, turn, size. */
@@ -641,6 +669,8 @@ void main() {
     vec3 along = camRight.xyz * c - camUp.xyz * s;
     vec3 across = camRight.xyz * s + camUp.xyz * c;
     P = at + along * (k.x * l * 0.5) + across * (k.y * w * 0.5);
+  } else if (shape == 4) {
+    P = at + camRight.xyz * (k.x * w * 0.5) + camUp.xyz * ((k.y * 0.5 + 0.44) * l);
   } else if (shape < 10) {
     P = at + camRight.xyz * (k.x * w * 0.5) + camUp.xyz * (k.y * l * 0.5);
   } else if (shape == 13 || shape == 20) {
@@ -656,11 +686,14 @@ void main() {
   }
   v_uv = k;
   v_color = vec4(s_form.zw, s_rest.xy);
-  v_form = vec4(float(shape), w, l, fract(s_place.x * 0.37 + s_place.y * 0.73 + s_rest.w * 0.619));
-  v_light = shape == 0 && s_rest.y > 0.01 ? lightAt(at) : vec3(1.0);
+  // A flame keeps its own seed: whoever burns also walks.
+  v_form = vec4(float(shape), w, l, shape == 4 ? s_rest.w : fract(s_place.x * 0.37 + s_place.y * 0.73 + s_rest.w * 0.619));
+  v_light = shape == 0 && s_rest.y > 0.01 || shape == 5 || shape == 14 ? lightAt(at) : vec3(1.0);
   v_flow = vec2(dot(P, camRight.xyz), dot(P, camUp.xyz));
   gl_Position = viewProj * vec4(P, 1.0);
   v_depth = gl_Position.w;
+  // These are only messages to the renderer, which draws them from other sprites.
+  if (shape == 3 || shape == 6 || shape == 7) gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
 }`;
 
   const SPRITE_FS = HEAD + STORE + DEPTH + `
@@ -672,6 +705,36 @@ flat in vec4 v_form;
 flat in vec3 v_light;
 uniform sampler2D u_noise;
 out vec4 o_color;
+/** Glowing gas from dark red through orange to nearly white. */
+vec3 glowOf(float hot) { return vec3(1.0, 0.24, 0.035) * pow(hot, 1.5) * 2.3 + vec3(1.0, 0.66, 0.20) * pow(hot, 4.0) * 1.9; }
+/** A ball of burning gas that turns to smoke. Colour: heat, thickness, age, and 1 for bile, which never burns. Its skin rolls outwards: two layers of noise grow and take turns. */
+vec4 rolling(vec2 q, float gap) {
+  float heat = v_color.r, age = v_color.b, r = length(q);
+  vec2 off = v_form.w * vec2(7.0, 3.0);
+  float t = age * mix(0.9, 0.35, sat(age));
+  float a = fract(t), b = fract(t + 0.5);
+  float n = mix(texture(u_noise, q * (0.13 - 0.06 * a) + off).r, texture(u_noise, q * (0.13 - 0.06 * b) + off.yx + 0.37).r, abs(a * 2.0 - 1.0));
+  float m = texture(u_noise, q * 0.27 + off + vec2(0.0, -age * 0.08)).g;
+  float lump = (n - 0.5) * 1.7 + (m - 0.5) * 0.55;
+  float body = 1.0 - r + lump * 0.42;
+  float cover = smoothstep(0.02, mix(0.62, 0.30, sat(heat)), body) * smoothstep(1.0, 0.82, r) * v_color.g * sat((gap + v_form.y * 0.35) / (v_form.y * 0.4 + 0.05));
+  float hot = sat(heat * 0.95 + lump * 1.05 * sat(heat * 3.0) - r * 0.30 - 0.10 * sat(1.0 - heat * 2.0));
+  float shade = sat(0.62 + q.y * 0.35 + lump * 0.55);
+  vec3 smoke = mix(vec3(0.10, 0.085, 0.075), vec3(0.34, 0.34, 0.36), sat(age * 0.4)) * (v_light + 0.07) * shade;
+  smoke = mix(smoke, vec3(0.20, 0.33, 0.035) * (v_light + 0.10) * shade, v_color.a);
+  smoke += (1.0 - v_color.a) * vec3(0.30, 0.075, 0.015) * sat(heat + 0.4 - age * 0.34) * sat(0.5 - q.y * 0.6 + lump * 0.4);   // lit from below by its own fire
+  return vec4(smoke * (1.0 - hot) + glowOf(hot), 1.0) * cover;
+}
+/** A standing flame, tongues and all. Red is how strongly it burns. */
+vec4 flame(vec2 q, float gap) {
+  float up = q.y * 0.5 + 0.5, seed = v_form.w * 9.0, high = v_form.z;
+  float m = texture(u_noise, vec2(seed, up * 0.05 * high - eye.w * 0.42)).r;
+  float n = texture(u_noise, vec2(q.x * 0.13 * v_form.y + seed, up * 0.10 * high - eye.w * 0.62)).g;
+  float x = q.x + (m - 0.5) * up * 1.5;
+  float wide = 0.62 * pow(1.0 - up, 0.6) * smoothstep(0.0, 0.20, up);
+  float hot = sat((wide - abs(x)) * 1.9 + (n - 0.5) * 3.2 * (0.25 + up) - up * 0.30) * smoothstep(1.0, 0.8, abs(q.x)) * v_color.r;
+  return vec4(glowOf(min(hot * 0.95, 0.8)), hot * 0.85) * sat(gap * 1.5 + 0.7) * smoothstep(0.02, 0.2, hot);
+}
 void main() {
   int shape = int(v_form.x + 0.5);
   vec2 q = v_uv;
@@ -679,6 +742,15 @@ void main() {
   float cover = 0.0;
   float glow = 1.0;
   float heat = 0.0;
+  if (shape == 4 || shape == 5) {
+    vec4 fire = shape == 4 ? flame(q, gap) : rolling(q, gap);
+    if (fire.a < 0.002) discard;
+#ifdef EIGHT_BIT
+    fire.rgb = store(fire.rgb / fire.a * 0.6) * fire.a;
+#endif
+    o_color = fire;
+    return;
+  }
   if (shape == 0) {
     // Smoke and fire are never round: noise eats at the edge. Puffs that overlap share it, so they boil as one cloud.
     float big = smoothstep(0.3, 1.4, v_form.y) * max(v_color.a, smoothstep(0.5, 1.1, v_color.r));
@@ -728,6 +800,10 @@ void main() {
       float w = max(0.035 + size.x * 0.004, px * 0.8);
       float d = abs(r - size.x * 0.5 + w * 1.5);
       cover = (1.0 - smoothstep(w, w + px * 1.2, d)) + 0.16 * smoothstep(0.75, 1.0, length(q)) * step(length(q), 0.97);
+    } else if (shape == 14) {
+      // A wave of powder: a sharp front, torn by noise, and a thin veil behind it.
+      float r = length(q), torn = texture(u_noise, q * 0.30 + v_form.w * 7.0).r;
+      cover = pow(sat((r - 0.60) / 0.36), 3.0) * smoothstep(0.30, 0.62, torn + r * 0.12) * smoothstep(1.0, 0.96, r);
     } else {
       cover = smoothstep(1.0, 0.25, length(q));
     }
@@ -1240,6 +1316,174 @@ void main() {
     return kinds.map(list => new Float32Array(list));
   }
 
+  // ---- Where a building has room ----
+
+  function isRoom(open, left, top, size) {
+    for (let y = top; y < top + size; y++) for (let x = left; x < left + size; x++) if (!open[y * MAP + x]) return false;
+    return true;
+  }
+
+  /** Fills `room` with 255 wherever a square of `size` cells fits onto open ground: a gap too narrow for it stays 0. */
+  function findRoom(open, size, room) {
+    room.fill(0);
+    for (let top = 0; top <= MAP - size; top++) {
+      for (let left = 0; left <= MAP - size; left++) {
+        if (isRoom(open, left, top, size)) for (let y = top; y < top + size; y++) room.fill(255, y * MAP + left, y * MAP + left + size);
+      }
+    }
+  }
+
+  // ---- Fire ----
+
+  /** Sprites that are only a message of the rules: a blast, something on fire, a body in pieces. What it looks like is up to us. */
+  const BLAST = 3, BURNING = 6, PIECES = 7;
+  /** Shapes that only we draw. */
+  const FLAME = 4, CLOUD = 5, WAVE = 14, STREAK = 2, PUFF = 0, DISC = 12;
+  const MOST_BLASTS = 48;
+  /** From this radius on a blast is a grand one: with a column of fire, and smoke that stays for long. */
+  const GRAND = 2.9;
+  const GOLDEN = 2.39996;
+  /** Always the same number between 0 and 1 for the same two. */
+  const speck = (seed, i) => fract(Math.sin(seed * 91.7 + i * 12.9898) * 43758.5453);
+
+  /** Flames on whatever burns, with a spark, smoke that the wind takes, and light on the snow around it. */
+  function addBurning({ add, light, clock, wind }, x, y, height, radius, strength, seed) {
+    const wide = 0.5 + radius * 2.4, high = (0.42 + radius * 4.1) * (0.45 + 0.55 * strength);
+    light(x, y, 0, -(2.2 + radius * 3), [1.05 * strength, 0.43 * strength, 0.10 * strength], 1);
+    add(x, y, height, wide, high, 0, strength, 0, 0, 0, FLAME, seed);
+    for (let i = 0; i < 2; i++) {
+      const k = fract(clock * 0.5 + seed * 7 + i * 0.5), thick = 0.55 * strength * (1 - k) * smooth(0, 0.2, k), size = 0.45 + radius + k * 1.3;
+      add(x + wind * k * 0.9, y, height + high * 0.75 + k * 2.2, size, size, 0, 0.07 * thick, 0.065 * thick, 0.065 * thick, thick, PUFF);
+    }
+    const k = fract(clock * 0.8 + seed * 13), e = strength * (1 - k);
+    add(x + Math.sin(seed * 40 + k * 5) * 0.35 + wind * k * 0.5, y, height + 0.8 + k * 2.6, 0.06, 0.16, 1.4, 3.2 * e, 1.3 * e, 0.25 * e, 0, STREAK);
+  }
+
+  /** What a blast leaves of somebody: pieces and a red mist, the way the body flies. */
+  function addPieces({ add }, x, y, size, flungX, flungY, age) {
+    const seed = fract(x * 0.37 + y * 0.73), way = Math.atan2(flungY, flungX), far = Math.hypot(flungX, flungY);
+    for (let i = 0; i < 7; i++) {
+      const r1 = speck(seed, i), r2 = speck(seed, i + 9), turn = way + (r1 - 0.5) * 1.8, out = (0.6 + far) * (0.5 + 1.3 * r2) * age, high = 0.8 + (3 + 4 * r1) * age - 5.5 * age * age;
+      if (high > 0) add(x + Math.cos(turn) * out, y + Math.sin(turn) * out, high, (0.13 + 0.12 * r2) * size, (0.3 + 0.35 * r1) * size, i + age * (6 + 9 * r1), 0.07, 0.006, 0.005, 0.95, STREAK);
+    }
+    const thick = 0.75 * (1 - age / 0.5);
+    for (let i = 0; i < 3 && thick > 0; i++) {
+      const out = far * age * (0.8 + i * 0.7), wide = size * (0.6 + age * 2.2);
+      add(x + Math.cos(way) * out, y + Math.sin(way) * out, 0.8 + age, wide, wide, 0, 0.16 * thick, 0.006 * thick, 0.005 * thick, thick, PUFF);
+    }
+  }
+
+  /**
+   * The rules only say where something goes off, how large and how long ago. Here it lives on by the clock of the picture:
+   * fire rolls up and turns to smoke, snow and splinters fly, a wave runs over the ground, a few flames stay in the crater.
+   */
+  function createBlasts() {
+    const list = [], puffs = new Float32Array(48 * 8), order = [];
+    let view = null, air = null, add = null, crowd = 1;
+
+    /** One blast as the rules report it, in every frame while they still know of it. A bloater bursts with bile instead of fire. */
+    function report(x, y, radius, age, bile, clock) {
+      const known = list.find((b) => b.x === x && b.y === y && b.bile === bile && age >= b.told - 1e-3);
+      if (known) { known.told = age; known.seen = clock; return; }
+      if (list.length === MOST_BLASTS) list.shift();
+      const grand = radius >= GRAND && !bile, size = radius * (grand ? 1.3 : bile ? 0.8 : 1.05);
+      const smoke = bile ? 2.4 : 2.7 + radius * 0.4 + (grand ? 2 : 0);
+      list.push({ x, y, size, grand, bile, smoke, start: clock - age, told: age, seen: clock, seed: fract(x * 0.37 + y * 0.73 + clock * 0.11) });
+    }
+
+    /** Where a puff is and what it looks like; false before it's born and after it's gone. The last twelve of a grand blast rise as a column. */
+    function puffAt(b, i, n, t, o) {
+      const r1 = speck(b.seed, i), r2 = speck(b.seed, i + 40), r3 = speck(b.seed, i + 80), s = b.size, column = b.grand ? Math.max(i - n + 13, 0) / 12 : 0;
+      const age = t - r1 * (b.grand ? 0.26 : 0.12), life = b.smoke * (0.55 + 0.45 * r3) * (0.4 + 0.6 * crowd);
+      if (age <= 0 || age >= life) return false;
+      const ring = Math.sqrt((i + 0.5) / n) * (column ? 0.35 : 1), turn = i * GOLDEN + b.seed * 6.28;
+      const push = 1 - Math.exp(-age * 7), rise = 1 - Math.exp(-age * 1.9), far = s * (0.08 + 0.95 * ring) * push;
+      puffs[o] = b.x + Math.cos(turn) * far + air.wind * age * (0.12 + age * 0.13);
+      puffs[o + 1] = b.y + Math.sin(turn) * far;
+      puffs[o + 2] = s * (0.16 + (1 - ring) * 0.8 * push + column * 1.5 * rise) + age * (0.45 + 0.5 * r2) * (0.6 + s * 0.09);
+      puffs[o + 3] = s * (0.68 + 0.5 * r2) * (0.3 + 0.7 * push) * (1 + age * 0.2);
+      puffs[o + 4] = b.bile ? 0 : clamp(1.2 - age / ((0.5 + s * 0.08) * (0.6 + 0.8 * r3)), 0, air.calm ? 0.75 : 1.2);
+      const hot = Math.min(puffs[o + 4] * 2, 1);
+      puffs[o + 5] = (0.8 * crowd + hot * (0.97 - 0.8 * crowd)) * (1 - smooth(0.35, 1, age / life)) * (b.bile ? 0.75 : 1);
+      puffs[o + 6] = age;
+      puffs[o + 7] = puffs[o] * view.ahead[0] + puffs[o + 2] * view.ahead[1] + puffs[o + 1] * view.ahead[2];
+      return true;
+    }
+
+    /** Fire and smoke, the furthest first. */
+    function addCloud(b, t) {
+      const n = Math.min(24, Math.round(8 + b.size * 1.7)) + (b.grand ? 12 : 0);
+      order.length = 0;
+      for (let i = 0; i < n; i++) if (puffAt(b, i, n, t, i * 8)) order.push(i * 8);
+      order.sort((p, q) => puffs[q + 7] - puffs[p + 7]);
+      for (const o of order) add(puffs[o], puffs[o + 1], puffs[o + 2], puffs[o + 3], puffs[o + 3], 0, puffs[o + 4], puffs[o + 5], puffs[o + 6], b.bile, CLOUD);
+    }
+
+    /** Glowing sparks, or drops of bile: thrown out, slowed by the air, pulled down, drawn along their way across the screen. */
+    function addSparks(b, t, share) {
+      const n = Math.min(80, Math.round(16 + b.size * 9)) * share, drag = 1.5, pull = 4.2;
+      for (let i = 0; i < n; i++) {
+        const r1 = speck(b.seed, i + 120), r2 = speck(b.seed, i + 210), e = 1 - t / (0.8 + r1 * r1 * 2.8);
+        const up = 3.0 + b.size * (0.5 + 1.2 * r1), slow = Math.exp(-drag * t), gone = (1 - slow) / drag, height = 0.4 + (up + pull / drag) * gone - pull / drag * t;
+        if (e <= 0 || height < 0.04) continue;
+        const turn = i * GOLDEN, c = Math.cos(turn), q = Math.sin(turn), out = b.size * (1.0 + 2.4 * r2), vx = c * out * slow, vz = q * out * slow, vy = (up + pull / drag) * slow - pull / drag;
+        const right = vx * view.right[0] + vy * view.right[1] + vz * view.right[2], high = vx * view.up[0] + vy * view.up[1] + vz * view.up[2];
+        add(b.x + c * out * gone + air.wind * t * 0.4, b.y + q * out * gone, height, 0.09 + 0.07 * r2, 0.14 + Math.hypot(right, high) * 0.06, Math.atan2(-high, right),
+          ...(b.bile ? [0.05, 0.085, 0.012, 0.9] : [3.4 * e, 1.5 * e * e, 0.3 * e * e * e, 0]), STREAK);
+      }
+    }
+
+    /** Dark splinters that tumble, and clumps of snow that fall apart. Both come down again. */
+    function addDebris(b, t, share) {
+      const splinters = t < 1.6 ? (5 + b.size * 4) * share : 0, clumps = t < 1.25 ? (6 + b.size * 3) * share : 0;
+      for (let i = 0; i < splinters; i++) {
+        const r1 = speck(b.seed, i + 300), r2 = speck(b.seed, i + 340), turn = i * GOLDEN + 1, out = b.size * (0.6 + 1.7 * r2) * t, height = 0.5 + (4 + b.size * (0.6 + 1.1 * r1)) * t - 5.2 * t * t;
+        if (height > 0) add(b.x + Math.cos(turn) * out, b.y + Math.sin(turn) * out, height, 0.12 + 0.1 * r1, 0.3 + 0.5 * r2, i + t * (5 + 11 * r1), 0.012, 0.010, 0.009, 1, STREAK);
+      }
+      for (let i = 0; i < clumps; i++) {
+        const r1 = speck(b.seed, i + 400), r2 = speck(b.seed, i + 440), turn = i * GOLDEN + 2, out = b.size * (0.35 + 1.0 * r2) * (1 - Math.exp(-t * 2.4)), height = 0.2 + (3.4 + b.size * (0.5 + 0.8 * r1)) * t - 5 * t * t;
+        const wide = b.size * (0.2 + 0.2 * r1) * (1 + t * 1.8), thick = 0.62 * (1 - t / 1.25);
+        if (height > -0.2) add(b.x + Math.cos(turn) * out, b.y + Math.sin(turn) * out, Math.max(height, 0.15), wide, wide, 0, 0.72 * thick, 0.76 * thick, 0.84 * thick, thick, PUFF);
+      }
+    }
+
+    /** What happens on the ground: the flash, the wave that runs outwards, and what goes on burning in the crater. */
+    function addGround(b, t) {
+      const flash = 1 - t / 0.25, k = t / (b.grand ? 0.8 : 0.5), glow = 1 - t / (0.9 + b.size * 0.12), soft = air.calm ? 0.35 : 1;
+      if (glow > 0) air.light(b.x, b.y, 0, -b.size * 3.6, [3.4 * glow * soft, 1.5 * glow * soft, 0.4 * glow * soft], 0.3 * soft);
+      if (flash > 0 && !air.calm) add(b.x, b.y, 0, b.size * 4.2, b.size * 4.2, 0, 0.55 * flash, 0.26 * flash, 0.08 * flash, 0, DISC);
+      if (k < 1) {
+        const wide = b.size * (1 + 4.6 * Math.sqrt(k)), thick = 0.75 * (1 - k) * (1 - k) * soft;
+        add(b.x, b.y, 0, wide, wide, b.seed * 6, 0.78 * thick, 0.82 * thick, 0.9 * thick, thick, WAVE);
+      }
+      for (let i = 0; i < 2 + b.size * 0.8; i++) {
+        const turn = i * GOLDEN + b.seed * 9, far = b.size * 0.62 * Math.sqrt(speck(b.seed, i + 520)), e = smooth(0, 0.35, 1 - t / (1.6 + speck(b.seed, i + 530) * b.size * 0.8));
+        const high = (1.1 + speck(b.seed, i + 540) * 1.3) * (0.35 + 0.65 * e);
+        if (e > 0) add(b.x + Math.cos(turn) * far, b.y + Math.sin(turn) * far, 0, high, high, 0, e, 0, 0, 0, FLAME, i * 0.37 + b.seed);
+      }
+    }
+
+    return {
+      report,
+      forget() { list.length = 0; },
+      /** `camera` has `right`, `up` and `ahead`; `into` has `add` for a sprite, `light` for a pool of light, `clock`, `wind` and `calm`. */
+      draw(camera, into) {
+        view = camera; air = into; add = into.add;
+        // What the rules still report has to stay, or it would start again.
+        for (let i = list.length - 1; i >= 0; i--) if (air.clock - list[i].start > list[i].smoke && list[i].seen < air.clock) list.splice(i, 1);
+        // The more go off at once, the thinner the smoke of each: one must still see the battle.
+        crowd = clamp(4 / list.length, 0.12, 1);
+        const share = Math.min(1, 16 / list.length), depth = (b) => b.x * view.ahead[0] + b.y * view.ahead[2];
+        for (const b of [...list].sort((p, q) => depth(q) - depth(p))) {
+          const t = air.clock - b.start;
+          if (!b.bile) { addGround(b, t); addDebris(b, t, share); }
+          addCloud(b, t);
+          addSparks(b, t, share);
+        }
+      },
+    };
+  }
+
   // ---- Small GL helpers ----
 
   function compileAll(gl, sources, eightBit) {
@@ -1284,7 +1528,7 @@ void main() {
 
   /** Every sampler has its own texture unit for good, so nothing is ever bound by mistake. */
   const UNITS = ['u_color', 'u_detail', 'u_noise', 'u_town', 'u_shadow', 'u_ground', 'u_road', 'u_stains', 'u_anim', 'u_depth',
-    'u_from', 'u_scene', 'u_bloom'];
+    'u_from', 'u_scene', 'u_bloom', 'u_grid'];
   const UNIT = Object.fromEntries(UNITS.map((name, i) => [name, i]));
 
   const PROGRAMS = {
@@ -1345,6 +1589,8 @@ void main() {
     let R = null;            // everything that lives on the graphics card
     let width = 0, height = 0, cssWidth = 1, cssHeight = 1;
     let clock = 0;
+    /** The grid while building: the open ground as last sent, for which size, and what the shader gets. */
+    const plot = { open: new Uint8Array(MAP * MAP), room: new Uint8Array(MAP * MAP), size: 0, view: new Float32Array(4) };
     let wind = 0;
     const eye = new Float32Array(3), right = new Float32Array(3), up = new Float32Array(3), ahead = new Float32Array(3);
     const steady = { eye: new Float32Array(3), right: new Float32Array(3), up: new Float32Array(3), ahead: new Float32Array(3), fx: 1, fy: 1 };
@@ -1355,7 +1601,7 @@ void main() {
     let seen = new Float32Array(9000 * OUT);
     let cast = new Float32Array(9000 * OUT);
     let place = new Uint8Array(9000);
-    let extras = new Float32Array(256 * SPRITE);
+    const extras = new Float32Array(8192 * SPRITE);
     const pools = new Float32Array(1024 * 8);
     const batches = { solid: new Int32Array(1024), ghost: new Int32Array(512), shade: new Int32Array(512), solids: 0, ghosts: 0, shades: 0 };
     let seenCount = 0, castCount = 0, extraCount = 0, poolCount = 0;
@@ -1488,6 +1734,8 @@ void main() {
       R.road = flatTexture(UNIT.u_road, gl.R8, SOFT, SOFT, gl.LINEAR, gl.CLAMP_TO_EDGE);
       R.glow = flatTexture(UNIT.u_from, gl.RGBA8, SOFT, SOFT, gl.LINEAR, gl.CLAMP_TO_EDGE);
       R.town = flatTexture(UNIT.u_town, R.hdr, SOFT, SOFT, gl.LINEAR, gl.CLAMP_TO_EDGE);
+      R.grid = flatTexture(UNIT.u_grid, gl.R8, MAP, MAP, gl.NEAREST, gl.CLAMP_TO_EDGE);
+      plot.size = 0;
       R.groundTarget = target(R.ground);
       R.roadTarget = target(R.road);
       R.glowTarget = target(R.glow);
@@ -1748,7 +1996,9 @@ void main() {
       for (let i = 0; i < lights; i++) {
         const s = i * 7, a = 76 + i * 4, b = 124 + i * 4;
         out[a] = f.lights[s]; out[a + 1] = f.lights[s + 2]; out[a + 2] = f.lights[s + 1]; out[a + 3] = Math.max(f.lights[s + 3], 0.1);
-        out[b] = f.lights[s + 4]; out[b + 1] = f.lights[s + 5]; out[b + 2] = f.lights[s + 6];
+        // Whoever asked for less motion gets no hard flashes either.
+        const soft = f.calm ? Math.min(1, 2 / Math.max(f.lights[s + 4], f.lights[s + 5], f.lights[s + 6], 2)) : 1;
+        out[b] = f.lights[s + 4] * soft; out[b + 1] = f.lights[s + 5] * soft; out[b + 2] = f.lights[s + 6] * soft;
       }
     }
 
@@ -1899,11 +2149,11 @@ void main() {
       seenCount = at;
     }
 
-    function addExtra(x, y, h, w, l, turn, r, g, b, a, shape) {
+    function addExtra(x, y, h, w, l, turn, r, g, b, a, shape, spare = 0) {
       if (extraCount * SPRITE + SPRITE > extras.length) return;
       const o = extraCount++ * SPRITE;
       extras[o] = x; extras[o + 1] = y; extras[o + 2] = h; extras[o + 3] = w; extras[o + 4] = l; extras[o + 5] = turn;
-      extras[o + 6] = r; extras[o + 7] = g; extras[o + 8] = b; extras[o + 9] = a; extras[o + 10] = shape; extras[o + 11] = 0;
+      extras[o + 6] = r; extras[o + 7] = g; extras[o + 8] = b; extras[o + 9] = a; extras[o + 10] = shape; extras[o + 11] = spare;
     }
     function addPool(x, y, turn, reach, color, flicker) {
       if (poolCount * 8 + 8 > pools.length) return;
@@ -1963,6 +2213,18 @@ void main() {
       }
     }
 
+    const blasts = createBlasts();
+    /** Makes pictures of what the rules only name: blasts, whatever burns, and what a blast leaves of somebody. */
+    function addFires(f) {
+      const into = { add: addExtra, light: addPool, clock, wind: 0.4 + clamp(f.weather, 0, 1) * 1.6, calm: f.calm }, m = f.sprites;
+      for (let i = 0, o = 0; i < f.spriteCount; i++, o += SPRITE) {
+        if (m[o + 10] === BLAST) blasts.report(m[o], m[o + 1], m[o + 3], m[o + 4], m[o + 6], clock);
+        else if (m[o + 10] === BURNING) addBurning(into, m[o], m[o + 1], m[o + 2], m[o + 3], m[o + 4], m[o + 5]);
+        else if (m[o + 10] === PIECES) addPieces(into, m[o], m[o + 1], m[o + 2], m[o + 3], m[o + 4], m[o + 6]);
+      }
+      blasts.draw(steady, into);
+    }
+
     function sortFrame(f) {
       seenCount = 0; castCount = 0; extraCount = 0; poolCount = 0;
       batches.solids = 0; batches.ghosts = 0; batches.shades = 0;
@@ -1984,6 +2246,7 @@ void main() {
         const mesh = pack.byId[20 + k];
         if (mesh) gather(mesh, woods[k], 0, woods[k].length / IN, pixels);
       }
+      addFires(f);
     }
 
     // ---- Drawing ----
@@ -2101,6 +2364,7 @@ void main() {
       solidPrograms[1] = ghostPrograms[1] = R.programs.moving;
       drawList('solid', batches.solids, R.seen, solidPrograms);
       gl.useProgram(R.programs.ground.p);
+      gl.uniform4fv(R.programs.ground.at.u_build, plot.view);
       gl.bindVertexArray(R.land);
       gl.enable(gl.CULL_FACE);
       gl.frontFace(gl.CCW);
@@ -2200,6 +2464,7 @@ void main() {
       bind('u_depth', R.depth);
       bind('u_scene', R.scene);
       bind('u_bloom', R.levels[0].tex);
+      bind('u_grid', R.grid);
       gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, R.frame);
     }
 
@@ -2300,10 +2565,26 @@ void main() {
       markCount += n;
     }
 
+    /** Moves the grid under the pointer and brings it up or down within a moment. Its cells only change with the town. */
+    function layGrid(grid, dt) {
+      plot.view[3] = clamp(plot.view[3] + (grid ? dt : -dt) * 7, 0, 1);
+      if (!grid) return;
+      const { open, size, x, y } = grid;
+      plot.view.set([x, y, 6.5 + size]);
+      if (size === plot.size && open.every((cell, i) => cell === plot.open[i])) return;
+      plot.open.set(open);
+      plot.size = size;
+      findRoom(open, size, plot.room);
+      gl.activeTexture(gl.TEXTURE0 + UNIT.u_grid);
+      gl.bindTexture(gl.TEXTURE_2D, R.grid);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, MAP, MAP, gl.RED, gl.UNSIGNED_BYTE, plot.room);
+    }
+
     function clearStains() {
       markCount = 0;
       marksDrawn = 0;
       marksShown = -1;
+      blasts.forget();
       if (gl.isContextLost()) return;
       gl.bindFramebuffer(gl.FRAMEBUFFER, R.stainTarget);
       gl.clearColor(0, 0, 0, 0);
@@ -2330,6 +2611,7 @@ void main() {
       writeShadowBox(f.camera);
       writePlanes();
       sortFrame(f);
+      layGrid(f.grid, dt);
 
       const timed = startTimer();
       bindFrame();

@@ -148,30 +148,30 @@ test "a swarm that's beaten early brings an early dawn" {
 }
 
 test "a night counts for the score the moment the swarm is beaten" {
-    let g = eve_of(7, 6)
+    let g = eve_of(3, 6)
     into_the_night(mut g, 30.0)
     g.arrivals.clear()
     leave_only(mut g, 0)
     g.bury()
     let before = g.score()
     g.tick()
-    assert g.screen == .Playing && g.day == 6
+    assert g.screen == .Playing && g.day == 2
     assert g.score() == before + NIGHT_POINTS
     for _ in 0..300 { if g.screen == .Playing { g.tick() } }
-    assert g.day == 7 && g.score() < before + 2 * NIGHT_POINTS
+    assert g.day == 3 && g.score() < before + 2 * NIGHT_POINTS
 }
 
 test "there's no early dawn while a boss stands" {
-    let g = eve_of(5, 6)
+    let g = eve_of(2, 6)
     into_the_night(mut g, 20.0)
     g.arrivals.clear()
     leave_only(mut g, 0)
     g.add_boss(.Butcher, 20.0, 64.0)
     for _ in 0..30 { g.tick() }
-    assert g.nights_held() == 4
+    assert g.nights_held() == 1
     leave_only(mut g, 0)
     a_moment(mut g)
-    assert g.nights_held() == 5
+    assert g.nights_held() == 2
 }
 
 // ---- Nights that would never end ----

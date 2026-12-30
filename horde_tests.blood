@@ -292,7 +292,7 @@ test "burying leaves a corpse, blood and a count, and pays while the bounty last
     g.bury()
     assert g.zombies.len() == 1 && g.zombies[0].x == 55.0
     assert g.corpses.len() == 5 && g.stains.len() == 5 && g.effects.len() == 5
-    assert g.killed == 5 && g.cash == 15.0
+    assert g.killed == 5 && g.cash == 1.25
     let groans: u64 = 0
     for c in g.cues {
         if c == .Groan { groans += 1 }
@@ -302,7 +302,7 @@ test "burying leaves a corpse, blood and a count, and pays while the bounty last
     g.bounty = 0.0
     g.wound(0, 9999.0)
     g.bury()
-    assert g.killed == 6 && g.cash == 15.0
+    assert g.killed == 6 && g.cash == 1.25
 }
 
 test "corpses age, leave after 45 seconds, and the oldest go when there are too many" {
@@ -495,10 +495,11 @@ test "nobody is ever trapped by the ground alone" (seed: u64) {
     }
     g.refresh_hunt()
     // Without a sorted herd nobody feels the others: each walks alone.
-    for _ in 0..6000 { g.step_horde() }
-    let late: u64 = 0
-    for z in g.zombies {
-        if swarm_from_hq(z) > 6.0 { late += 1 }
+    let late = g.zombies.len()
+    for _ in 0..30 {
+        if late == 0 { break }
+        for _ in 0..200 { g.step_horde() }
+        late = g.zombies.count({ z => swarm_from_hq(z) > 6.0 })
     }
     assert late == 0
 }
@@ -518,4 +519,30 @@ test "sleepers stir the same on every machine, whatever its clock for pictures s
     }
     for i in 0..20 { assert one.zombies[i].heading == two.zombies[i].heading }
     assert one.zombies[3].heading != was
+}
+
+test "a blast throws the dead away from its middle, and a big one leaves whoever survives it ablaze but unharmed by that" {
+    let g = bare()
+    g.zombies.push(Zombie { breed: .Shambler, x: 51.0, y: 50.0, hp: 1.0 })
+    g.zombies.push(Zombie { breed: .Brute, x: 50.0, y: 52.0, hp: 5000.0 })
+    g.blast(50.0, 50.0, 2.3, 45.0)
+    assert g.zombies[0].fling_x > 1.0 && g.zombies[0].fling_y == 0.0
+    assert g.zombies[1].ablaze == 0.0 && g.zombies[1].fling_y == 0.0
+    g.bury()
+    // It counts as lying where it died: only the picture shows it further out, black and with a trail of blood.
+    assert g.corpses.len() == 1 && g.corpses[0].x == 51.0 && g.corpses[0].charred && g.corpses[0].fling_x > 1.0
+    assert g.stains.len() == 4
+    g.blast(50.0, 50.0, 3.6, 45.0)
+    let left = g.zombies[0].hp
+    assert g.zombies[0].ablaze > 2.0 && g.zombies[0].fire == 0.0
+    for _ in 0..600 { g.step_fire() }
+    assert g.zombies[0].hp == left && g.zombies[0].ablaze <= 0.0
+}
+
+test "nobody is thrown into a house" {
+    let g = bare()
+    for y in 44..56 { for x in 51..56 { g.ground[cell(x, y)] = .Rock } }
+    g.zombies.push(Zombie { breed: .Shambler, x: 50.5, y: 50.0, hp: 1.0 })
+    g.blast(49.0, 50.0, 3.0, 100.0)
+    assert g.zombies[0].fling_x > 0.0 && g.zombies[0].fling_x < 0.5
 }

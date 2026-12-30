@@ -348,7 +348,7 @@ priv fn View.draw_spots(mut v: View, g: Game) {
             .Light => (0.9f32, 0.85f32, 0.6f32),
             .Blaze => (0.9f32, 0.3f32, 0.05f32),
         }
-        if p.deed == .Blaze { v.draw_flame(p.x, p.y, p.reach * 0.6, g.wall + p.x) }
+        if p.deed == .Blaze { v.draw_flame(p.x, p.y, 0.0, p.reach * 0.6, std.f32.min(p.left, 1.0), std.f32.fract(p.x)) }
         if p.deed == .Shield && p.reach > MAP_F { continue }
         let wide = p.reach * 2.0
         v.flat(Sprite { shape: 11.0, x: p.x, y: p.y, width: wide, length: wide, r: red, g: green, b: blue, a: 0.4 })
@@ -431,26 +431,37 @@ priv fn View.puff(mut v: View, e: Effect, count: u64, spread: f32, wide: f32, sh
     }
 }
 
+/// Only says where it goes off, how large it is and how long ago: the page draws the fire and the smoke, which outlast the effect.
 priv fn View.draw_boom(mut v: View, e: Effect) {
+    v.flat(Sprite { shape: 3.0, x: e.x, y: e.y, width: e.size, length: e.age, r: 0.0, g: 0.0, b: 0.0 })
+    let heat = std.f32.max(1.0 - e.age / e.life / 0.7, 0.0)
+    let flash = std.f32.max(1.0 - e.age / 0.16, 0.0) * e.size
+    if heat > 0.0 { v.lamp(e.x, e.y, 1.6, e.size * 5.0 + flash * 2.0, 6.0 * heat + flash * 4.0, 2.7 * heat + flash * 2.6, 0.7 * heat + flash * 1.4) }
+}
+
+/// A burst bloater, a body that a blast has thrown, or what a bullet does.
+priv fn View.draw_gore(mut v: View, e: Effect) {
+    if e.size >= BURST_REACH { return v.flat(Sprite { shape: 3.0, x: e.x, y: e.y, width: e.size, length: e.age, r: 1.0, g: 0.0, b: 0.0 }) }
+    if e.x2 != 0.0 || e.y2 != 0.0 { return v.flat(Sprite { shape: 7.0, x: e.x, y: e.y, height: e.size, width: e.x2, length: e.y2, r: e.age, g: 0.0, b: 0.0 }) }
     let k = e.age / e.life
-    v.puff(e, 7, e.size * 0.9, e.size * 0.9, 0.2, 0.92)
-    if k < 0.45 {
-        let heat = 1.0 - k / 0.45
-        for i in 0..5u64 {
-            let a = i.to_f32() * 1.2566 + e.y
-            let far = e.size * 0.35 * k * 2.0
-            let wide = e.size * (0.7 + k)
-            v.flat(Sprite { shape: 0.0, x: e.x + std.f32.cos(a) * far, y: e.y + std.f32.sin(a) * far, height: 0.5 + k * 2.0, width: wide,
-                length: wide, r: 2.6 * heat, g: 1.0 * heat * heat, b: 0.2 * heat * heat })
-        }
-        for i in 0..10u64 {
-            let a = i.to_f32() * 0.6283 + e.x * 5.0
-            let far = e.size * (0.3 + k * 3.0)
-            v.flat(Sprite { shape: 2.0, x: e.x + std.f32.cos(a) * far, y: e.y + std.f32.sin(a) * far, height: 0.4 + speck(i) * 2.0 * heat,
-                width: 0.07, length: 0.6, turn: a, r: 2.4 * heat, g: 1.2 * heat, b: 0.3 * heat })
-        }
-        v.lamp(e.x, e.y, 1.6, e.size * 4.5, 5.0 * heat, 2.2 * heat, 0.6 * heat)
+    for i in 0..5u64 {
+        let a = i.to_f32() * 1.2566 + e.x * 7.0
+        let far = k * e.size * 0.9
+        v.flat(Sprite { shape: 0.0, x: e.x + std.f32.cos(a) * far, y: e.y + std.f32.sin(a) * far, height: 0.7 + k * (1.0 - k) * 2.4 - k * 0.6,
+            width: 0.22, length: 0.22, r: 0.2 * (1.0 - k), g: 0.006, b: 0.004, a: 0.9 * (1.0 - k) })
     }
+}
+
+/// Burning fuel on its way out of a flamethrower: narrow and white at the nozzle, wide and red where it ends.
+priv fn View.draw_jet(mut v: View, e: Effect) {
+    let k = e.age / e.life
+    for i in 0..6u64 {
+        let far = (k + i.to_f32() / 6.0) % 1.0
+        let wide = 0.35 + far * 1.5
+        v.flat(Sprite { shape: 5.0, x: e.x + (e.x2 - e.x) * far, y: e.y + (e.y2 - e.y) * far, height: e.z + far * 0.3, width: wide, length: wide,
+            r: 1.15 - far * 0.7, g: 0.9 - far * 0.4, b: far * 0.7 })
+    }
+    v.lamp((e.x + e.x2) * 0.5, (e.y + e.y2) * 0.5, 1.0, 6.0, 2.6, 1.1, 0.25)
 }
 
 priv fn View.draw_zap(mut v: View, g: Game, e: Effect) {
@@ -495,14 +506,7 @@ priv fn View.draw_effect(mut v: View, g: Game, e: Effect) {
         .Boom => v.draw_boom(e),
         .Zap => v.draw_zap(g, e),
         .Frost => v.puff(e, 5, e.size * 0.7, e.size * 0.6, 0.75, 0.3),
-        .Gore => {
-            for i in 0..5u64 {
-                let a = i.to_f32() * 1.2566 + e.x * 7.0
-                let far = k * e.size * 0.9
-                v.flat(Sprite { shape: 0.0, x: e.x + std.f32.cos(a) * far, y: e.y + std.f32.sin(a) * far, height: 0.7 + k * (1.0 - k) * 2.4 - k * 0.6,
-                    width: 0.22, length: 0.22, r: 0.2 * (1.0 - k), g: 0.006, b: 0.004, a: 0.9 * (1.0 - k) })
-            }
-        }
+        .Gore => v.draw_gore(e),
         .Dust | .Collapse => v.puff(e, 9, e.size * 1.1, e.size * 1.1, 0.24, 0.55),
         .Mend => v.ring(e, 0.35, 1.1, 0.6),
         .Rally => v.ring(e, 1.6, 0.95, 0.25),
@@ -524,12 +528,7 @@ priv fn View.draw_effect(mut v: View, g: Game, e: Effect) {
             v.flat(Sprite { shape: 13.0, x: (e.x + e.x2) * 0.5, y: (e.y + e.y2) * 0.5, height: e.z, width: 0.45, length: long, turn, r: 1.8 * heat, g: 1.7 * heat, b: 1.3 * heat })
             v.lamp(e.x2, e.y2, 1.0, 5.0, 1.4 * heat, 1.3 * heat, 1.0 * heat)
         }
-        .Flame => for i in 0..4u64 {
-            let far = std.f32.min((k + i.to_f32() * 0.2), 1.0)
-            let wide = 0.4 + far * 1.5
-            let heat = 1.0 - far * 0.8
-            v.flat(Sprite { shape: 0.0, x: e.x + (e.x2 - e.x) * far, y: e.y + (e.y2 - e.y) * far, height: e.z, width: wide, length: wide, r: 2.0 * heat, g: 0.8 * heat * heat, b: 0.1 })
-        },
+        .Flame => v.draw_jet(e),
         .Cash => v.flat(Sprite { shape: 0.0, x: e.x, y: e.y, height: 0.8 + k * 1.5, width: 0.9, length: 0.9, r: 0.9 * (1.0 - k), g: 0.7 * (1.0 - k), b: 0.1 }),
         .Sleigh => {
             let x = e.x + (e.x2 - e.x) * k

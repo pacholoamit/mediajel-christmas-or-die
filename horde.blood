@@ -413,12 +413,16 @@ pub fn Game.shoot(mut g: Game, i: u64, damage: f32, x: f32, y: f32) {
 /// Damage times radius squared of a gift bomb, which shakes the screen as hard as anything may.
 const GIFT_BOMB_FORCE: f32 = 4147.0
 
+/// From this radius on a blast sets fire to whoever survives it. It only looks like it: the damage stays the same.
+pub const BIG_BLAST: f32 = 3.0
+
 /// Full damage out to 60% of the radius, falling to half at the edge.
 pub fn Game.blast(mut g: Game, x: f32, y: f32, radius: f32, damage: f32) {
     for i in 0..g.zombies.len() {
         let far = std.f32.hypot(g.zombies[i].x - x, g.zombies[i].y - y) / radius
         if far > 1.0 || g.zombies[i].hp <= 0.0 { continue }
         g.wound(i, damage * (1.0 - 1.25 * std.f32.max(0.0, far - 0.6)), .Blast)
+        g.toss(i, x, y, radius)
     }
     // A body that's blown to pieces stays down, whatever a Grave Elf wants.
     g.corpses.retain { c => std.f32.hypot(c.x - x, c.y - y) > radius }
@@ -428,6 +432,19 @@ pub fn Game.blast(mut g: Game, x: f32, y: f32, radius: f32, damage: f32) {
     // Mortars fire all night, so only the big ones may rattle the screen.
     let force = damage * radius * radius / GIFT_BOMB_FORCE
     g.shake = std.f32.max(g.shake, std.f32.min(1.0, std.f32.pow(force, 1.5)))
+}
+
+/// Only for the eye: a blast throws the dead away from its middle, and a big one leaves whoever still stands ablaze.
+priv fn Game.toss(mut g: Game, i: u64, x: f32, y: f32, radius: f32) {
+    let z = g.zombies[i]
+    if z.hp <= 0.0 || radius >= BIG_BLAST { g.zombies[i].ablaze = 3.0 + z.luck * 3.0 }
+    if z.hp > 0.0 || z.breed.is_boss() { return }
+    let (dx, dy) = field_unit(z.x - x, z.y - y)
+    let far = std.f32.min(radius * (0.55 + z.luck * 0.5), 3.5)
+    // Nobody lands inside a house, a tree or a rock.
+    let reach = if g.stands_on(cell_at(z.x + dx * far, z.y + dy * far)) { far } else { 0.4 }
+    g.zombies[i].fling_x = dx * reach
+    g.zombies[i].fling_y = dy * reach
 }
 
 /// Stops everything within the radius for `stun` seconds and slows it for `cold` seconds.
@@ -476,9 +493,13 @@ pub fn Game.bury(mut g: Game) {
 priv fn Game.lay_down(mut g: Game, z: Zombie) {
     let big = z.breed.body().radius > 0.55
     let size = if big { 1.0 + 0.3 * g.random() } else { 0.5 + 0.45 * g.random() }
-    g.corpses.push(Corpse { breed: z.breed, x: z.x, y: z.y, heading: z.heading, luck: z.luck })
+    let flung = z.fling_x != 0.0 || z.fling_y != 0.0
+    g.corpses.push(Corpse { breed: z.breed, x: z.x, y: z.y, heading: z.heading, luck: z.luck, charred: z.fire > 0.0 || z.ablaze > 0.0,
+        fling_x: z.fling_x, fling_y: z.fling_y })
     g.stains.push(Stain { x: z.x, y: z.y, size, kind: 0.0 })
-    g.effects.push(Effect { kind: .Gore, x: z.x, y: z.y, z: 0.5, size, life: 0.6 })
+    // A trail to where it lands.
+    if flung { for k in [0.55f32, 1.0] { g.stains.push(Stain { x: z.x + z.fling_x * k, y: z.y + z.fling_y * k, size: size * (1.25 - k * 0.4), kind: 0.0 }) } }
+    g.effects.push(Effect { kind: .Gore, x: z.x, y: z.y, z: 0.5, x2: z.fling_x, y2: z.fling_y, size, life: if flung { 1.1 } else { 0.6 } })
     g.killed += 1
     g.earn(z)
 }

@@ -2,19 +2,15 @@ namespace mediajel_christmas
 
 priv fn game_at(difficulty: u64) -> Game { Game { screen: .Playing, seed: 5, difficulty, foes: Foes { fate: 77 } } }
 
-test "the first six nights grow by hand, and from then on by a rule, up to 5,500" {
+test "the first six nights grow by hand, and from then on at 5,500 it's their health that grows" {
     let g = game_at(1)
-    let first: [u64; 6] = [45, 120, 280, 600, 1100, 1900]
+    let first: [u64; 6] = [45, 150, 550, 1800, 5000, 5500]
     for i in 0..6 { assert g.night(i + 1).total == first[i] }
-    let last: u64 = 1900
-    for n in 7..60 {
-        let total = g.night(n).total
-        assert total > last || total == 5500
-        assert total <= 5500
-        last = total
+    for n in 6..60 {
+        assert g.night(n).total == 5500
+        let harder = g.night(n + 1).health / g.night(n).health
+        assert harder > 1.2 && harder < 1.4
     }
-    assert g.night(7).total >= 2200 && g.night(7).total < 3500
-    assert g.night(12).total == 5500
 }
 
 test "every night is harder than the one before, without end" {
@@ -39,13 +35,13 @@ test "from night 11 they also walk faster, up to a limit" {
 }
 
 test "difficulty sets the size of the swarm, its health, the money and the score" {
-    let sizes: [u64; 5] = [660, 1100, 1485, 1870, 2420]
-    let health: [f32; 5] = [0.8, 1.0, 1.15, 1.35, 1.5]
-    let money: [f32; 5] = [1.3, 1.0, 0.9, 0.8, 0.75]
+    let sizes: [u64; 5] = [1080, 1800, 2430, 2520, 1800]
+    let health: [f32; 5] = [0.8, 1.0, 1.15, 1.15, 1.1]
+    let money: [f32; 5] = [1.3, 1.0, 0.9, 0.8, 0.9]
     let score: [f32; 5] = [0.5, 1.0, 1.5, 2.5, 4.0]
     for i in 0..5 {
         let g = game_at(i)
-        assert g.night(5).total == sizes[i] && g.night(5).health == health[i]
+        assert g.night(4).total == sizes[i] && g.night(4).health == health[i]
         assert g.terms().money == money[i] && g.terms().score == score[i]
     }
 }
@@ -62,7 +58,7 @@ test "more players meet a bigger swarm, never more than 5,500 at once" {
 test "one side at first, two from night 6, three from night 12, and all four on boss nights from 10 on" {
     let g = game_at(1)
     for n in 1..40 {
-        let expected: u64 = if n % 3 == 2 && n >= 10 { 4 } else if n >= 12 { 3 } else if n >= 6 { 2 } else { 1 }
+        let expected: u64 = if n % 2 == 1 && n >= 10 { 4 } else if n >= 12 { 3 } else if n >= 6 { 2 } else { 1 }
         assert g.night(n).sides() == expected
         assert g.night(n).comes_from(g.night(n).side)
     }
@@ -86,16 +82,16 @@ test "the main side is never the same two nights running, and differs from game 
     assert seen.len() == 4
 }
 
-test "a boss on night 5 and every third night after it: five of them, then again, then in pairs" {
+test "a boss on night 5 and every second night after it: five of them, then again, then in pairs" {
     let g = game_at(1)
     let order: [Breed; 5] = [.Butcher, .Krampus, .Reindeer, .Colossus, .ChoirQueen]
     for n in 1..80 {
         let night = g.night(n)
-        if n < 5 || n % 3 != 2 {
+        if n < 5 || n % 2 == 0 {
             assert night.bosses.is_empty()
             continue
         }
-        let k = (n - 5) / 3
+        let k = (n - 5) / 2
         assert night.bosses[0] == order[k % 5]
         assert night.bosses.len() == (if k < 10 { 1 } else { 2 })
         if k >= 10 { assert night.bosses[1] == order[(k + 1) % 5] }
@@ -107,11 +103,12 @@ test "a boss has its usual health on night 5, a tenth more each night, and never
     assert g.night(5).rank == 1.0
     assert (g.night(20).rank - 2.5).abs() < 0.001
     assert g.night(20).health > g.night(20).rank * 2.0
-    assert game_at(4).night(5).rank == g.night(5).rank * 1.5
+    assert game_at(4).night(5).rank == g.night(5).rank * 1.1
 }
 
-test "on nightmare bosses start on night 4, and for all hands on night 3 with one every second night" {
-    assert game_at(3).night(4).bosses[0] == .Butcher && game_at(3).night(5).bosses.is_empty() && game_at(3).night(7).bosses[0] == .Krampus
+test "bosses start on night 4 on nightmare and on night 3 for all hands, and on night 5 otherwise" {
+    for d in 0..3u64 { assert game_at(d).night(3).bosses.is_empty() && game_at(d).night(5).bosses[0] == .Butcher && game_at(d).night(13).bosses[0] == .ChoirQueen }
+    assert game_at(3).night(4).bosses[0] == .Butcher && game_at(3).night(5).bosses.is_empty() && game_at(3).night(6).bosses[0] == .Krampus
     assert game_at(4).night(3).bosses[0] == .Butcher && game_at(4).night(4).bosses.is_empty() && game_at(4).night(11).bosses[0] == .ChoirQueen
 }
 

@@ -44,11 +44,11 @@ const COLOSSUS_REACH: f32 = 7.0
 const GUN_FROST: f32 = 4.0
 
 const SONG_EVERY: f32 = 2.5
-const SONG_HEALS: f32 = 0.06
+const SONG_HEALS: f32 = 0.03
 pub const QUEENS_GUARD: u64 = 8
 const GUARD_RING: f32 = 2.3
 /// She slows down to this once the town is this near.
-const QUEEN_NEAR: f32 = 18.0
+const QUEEN_NEAR: f32 = 11.0
 const QUEEN_CREEPS: f32 = 0.25
 
 const BOSS_CASH: f32 = 400.0

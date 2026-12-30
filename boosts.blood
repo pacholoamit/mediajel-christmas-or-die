@@ -1,7 +1,7 @@
 /// What skills and abilities leave running for a while: faster guns, drones, mines, and spots where something goes on.
 namespace mediajel_christmas
 
-const NOTICE_PAY: f32 = 2.0
+const NOTICE_PAY: f32 = 1.0
 const RELOAD_RATE: f32 = 1.4
 const PAGE_REACH: f32 = 1.25
 const ROADBLOCK_RATE: f32 = 1.3

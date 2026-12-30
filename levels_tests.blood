@@ -398,7 +398,7 @@ test "level up: skills of Jake, Cortney and Hannah last longer or pay more" {
     g.ability(2, 0.0, 0.0)
     let cash = g.cash
     drop_one(mut g, .Shambler)
-    assert (g.cash - cash - 4.0).abs() < 0.01
+    assert (g.cash - cash - 0.3).abs() < 0.01
 }
 
 test "level up: skills of Sadie, Jenny and Ben bring more" {

@@ -41,7 +41,7 @@ window.MJ = window.MJ || {};
     const stains = room(16384, Float32Array), lights = room(84, Float32Array), stats = room(64, Float32Array);
     const list = room(4096, Float32Array), heard = room(1024, Float32Array), ids = room(512, Uint32Array), teams = room(16, Uint8Array);
     const tones = room(3000, Float32Array), cues = room(256, Float32Array);
-    const ground = room(65536, Uint8Array), light = room(49152, Uint8Array), map = room(16384, Uint8Array), words = room(8192, Uint8Array);
+    const ground = room(65536, Uint8Array), light = room(49152, Uint8Array), map = room(16384, Uint8Array), open = room(16384, Uint8Array), words = room(8192, Uint8Array);
     const h = e.mj_new(seed());
 
     const text = (what, i = 0) => letters.decode(words.view(e.mj_text(h, what, i, words.at, words.n)).slice());
@@ -128,16 +128,17 @@ window.MJ = window.MJ || {};
       building(i) { const [name, health, full, detail] = text(TEXT.BUILDING, i).split('\t'); return name ? { name, detail, health: +health, full: +full } : null; },
       status: () => text(TEXT.STATUS),
 
-      /** Everything the renderer needs for one picture. `ground` and `light` are null while they stay the same. */
-      scene() {
+      /** Everything the renderer needs for one picture. `ground` and `light` are null while they stay the same; `open`, 1 for every cell where something may be built, is only kept up to date while `building`. */
+      scene(building) {
         const total = e.mj_instances(h, instances.at, instances.n, counts.at, counts.n);
         const spriteCount = e.mj_sprites(h, sprites.at, sprites.n), lightCount = e.mj_lights(h, lights.at, lights.n);
         const stainCount = e.mj_stains(h, stains.at, stains.n);
         const newGround = e.mj_ground(h, ground.at, ground.n), newLight = e.mj_lightmap(h, light.at, light.n);
+        if (building) e.mj_buildable(h, open.at, open.n);
         return {
           total, spriteCount, lightCount, stainCount,
           instances: instances.view(), counts: counts.view(), sprites: sprites.view(), lights: lights.view(), stains: stains.view(),
-          ground: newGround ? ground.view() : null, light: newLight ? light.view() : null,
+          ground: newGround ? ground.view() : null, light: newLight ? light.view() : null, open: open.view(),
         };
       },
       minimap() { e.mj_minimap(h, map.at, map.n); return map.view(); },
