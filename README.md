@@ -62,8 +62,6 @@ Also in the game:
 - music for day, night and boss fights, and sounds that come from where things happen
 - keyboard and mouse, or touch on phones and tablets
 
-Playing together, for one to six players, and a leaderboard are being built.
-
 ## The characters
 
 | Character | Weapon | Ability |
@@ -121,10 +119,11 @@ npm run audit  # looks for dead, duplicated and tangled code; run npm test first
 | `tests/` | the tests that play the page, and those for the tools |
 | `tools/` | scripts that make the models, textures and portraits, and pack the page |
 | `index.html` | the finished game |
+| `site/` | what the website needs besides the game: its settings and the picture for link previews |
 | `CREDITS.md` | models, textures, fonts and sounds by others, with their licences |
 
-The same orders always lead to the same game: rules never look at the clock, the camera or the screen. Playing together
-builds on that, so please keep it that way.
+The same orders always lead to the same game: rules never look at the clock, the camera or the screen. The tests build on
+that, so please keep it that way.
 
 ## About the people
 
